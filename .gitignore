@@ -1,0 +1,14 @@
+# PlatformIO build artifacts
+.pio/
+
+# Local & temporary credential provisioning scripts/binaries
+configure.sh
+*.nvs.bin
+*.bin
+
+# Editor / OS files
+.vscode/
+.idea/
+.DS_Store
+__pycache__/
+*.pyc

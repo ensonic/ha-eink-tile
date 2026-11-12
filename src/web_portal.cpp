@@ -1,0 +1,689 @@
+#include "web_portal.h"
+#include <ArduinoJson.h>
+
+static const uint16_t kDnsPort = 53;
+static const IPAddress kApIp(192, 168, 4, 1);
+static const IPAddress kApNetmask(255, 255, 255, 0);
+
+static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HA E-Ink Tile Setup</title>
+<style>
+  :root {
+    --paper-bg: #e4e3dd;
+    --paper:    #f6f5f0;
+    --surface:  #ffffff;
+    --gray-lt:  #d5d4ce;
+    --gray-md:  #8c8b85;
+    --gray-dk:  #4a4a46;
+    --black:    #161616;
+    --red-lt:   #f7dede;
+    --red-pink: #e58e8e;
+    --red:      #c61e1e;
+    --red-dk:   #7c1212;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: Roboto, system-ui, -apple-system, sans-serif;
+    background: var(--paper-bg);
+    color: var(--black);
+    margin: 0;
+    padding: 20px 12px;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+
+  /* Enlightenment + E-Paper Top Titlebar */
+  .titlebar {
+    display: flex;
+    align-items: stretch;
+    height: 42px;
+    background: var(--paper);
+    user-select: none;
+  }
+  .tb-red {
+    background: var(--red);
+    color: var(--surface);
+    display: flex;
+    align-items: center;
+    padding: 0 10px 0 14px;
+    font-weight: 600;
+    font-size: 1.02rem;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex: 1 1 auto;
+  }
+  .tb-slashes {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    display: block;
+  }
+  .tb-clock {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 12px 0 8px;
+    font-weight: 800;
+    font-size: 1.38rem;
+    letter-spacing: 0.02em;
+    color: var(--black);
+    min-width: 78px;
+  }
+
+  /* Desktop Window Frame starting right below the Red Titlebar */
+  .win {
+    background: var(--paper);
+    border: 2px solid var(--black);
+    box-shadow: 4px 4px 0 rgba(22, 22, 22, 0.14);
+  }
+  .telemetry {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--black);
+    background: var(--surface);
+  }
+  .tel-cell { padding: 12px 16px; }
+  .tel-cell + .tel-cell { border-left: 1px solid var(--gray-lt); }
+  .tel-lbl {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gray-dk);
+    margin-bottom: 2px;
+  }
+  .tel-val {
+    font-size: 1.55rem;
+    font-weight: 800;
+    color: var(--black);
+    line-height: 1.15;
+  }
+  .tel-sub {
+    font-size: 0.82rem;
+    color: var(--gray-dk);
+    margin-top: 2px;
+  }
+  .badge-err { color: var(--red); font-weight: 700; }
+
+  .win-body { padding: 16px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--gray-lt);
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .card h2 {
+    font-size: 0.8rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    margin: 0 0 12px 0;
+    color: var(--black);
+    border-bottom: 1.5px solid var(--black);
+    padding-bottom: 5px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .card h2::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    background: var(--red);
+  }
+  .row { display: flex; flex-direction: column; margin-bottom: 10px; }
+  .row:last-child { margin-bottom: 0; }
+  .row label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--gray-dk);
+    margin-bottom: 4px;
+  }
+  input, select {
+    background: var(--paper);
+    color: var(--black);
+    border: 1.5px solid var(--gray-md);
+    border-radius: 2px;
+    padding: 8px 10px;
+    font-size: 0.92rem;
+    font-family: inherit;
+  }
+  input:focus, select:focus {
+    outline: none;
+    border-color: var(--red);
+    background: var(--surface);
+    box-shadow: 0 0 0 2px var(--red-lt);
+  }
+  .pw-wrap { position: relative; display: flex; align-items: center; }
+  .pw-wrap input { width: 100%; padding-right: 38px; }
+  button.eye-btn {
+    position: absolute;
+    right: 4px;
+    background: transparent;
+    border: none;
+    color: var(--gray-dk);
+    padding: 5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  button.eye-btn:hover { color: var(--red); background: var(--red-lt); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+  .grid2:last-child { margin-bottom: 0; }
+  @media (max-width: 540px) {
+    .grid2, .telemetry { grid-template-columns: 1fr; }
+    .tel-cell + .tel-cell { border-left: none; border-top: 1px solid var(--gray-lt); }
+  }
+
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+  button {
+    background: var(--black);
+    color: var(--surface);
+    border: 1.5px solid var(--black);
+    border-radius: 2px;
+    padding: 9px 15px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { background: #30302d; }
+  button.sec {
+    background: var(--paper);
+    color: var(--black);
+    border: 1.5px solid var(--black);
+  }
+  button.sec:hover { background: var(--gray-lt); }
+  button.red {
+    background: var(--red);
+    color: var(--surface);
+    border-color: var(--red-dk);
+  }
+  button.red:hover { background: var(--red-dk); }
+
+  #scanList { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .net-pill {
+    background: var(--paper);
+    border: 1px solid var(--gray-md);
+    color: var(--black);
+    padding: 4px 10px;
+    border-radius: 2px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .net-pill:hover {
+    border-color: var(--red);
+    background: var(--red-lt);
+    color: var(--red-dk);
+  }
+
+  #msg {
+    display: inline-block;
+    margin-top: 10px;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--red-dk);
+    background: var(--red-lt);
+    padding: 4px 10px;
+    border-left: 3px solid var(--red);
+  }
+  #msg:empty { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="titlebar">
+    <div class="tb-red">HA E-Ink Tile &mdash; Setup</div>
+    <svg class="tb-slashes" viewBox="0 0 42 42" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points="0,0 10,0 0,42" fill="#c61e1e"/>
+      <polygon points="14,0 24,0 14,42 4,42" fill="#c61e1e"/>
+      <polygon points="29,0 35,0 25,42 19,42" fill="#c61e1e"/>
+      <polygon points="40,0 42,0 32,42 30,42" fill="#c61e1e"/>
+    </svg>
+    <div class="tb-clock" id="hdrClock">--:--</div>
+  </div>
+
+  <div class="win">
+    <div class="telemetry">
+      <div class="tel-cell">
+        <div class="tel-lbl">Temperatur / Luftfeuchte</div>
+        <div class="tel-val" id="liveSensor">--.- &deg;C &nbsp;|&nbsp; -- %</div>
+      </div>
+      <div class="tel-cell">
+        <div class="tel-lbl">Connectivity</div>
+        <div class="tel-sub" id="liveConn">Loading status...</div>
+      </div>
+    </div>
+
+    <div class="win-body">
+      <div class="card">
+        <h2>Device &amp; Display</h2>
+        <div class="grid2">
+          <div class="row">
+            <label>Device Name (Home Assistant)</label>
+            <input type="text" id="device_name" maxlength="47">
+          </div>
+          <div class="row">
+            <label>Network Hostname</label>
+            <input type="text" id="hostname" maxlength="31">
+          </div>
+        </div>
+        <div class="row">
+          <label>Display Language / Locale</label>
+          <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
+          <select id="locale">
+            <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
+            <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Wi-Fi Setup</h2>
+        <div class="row">
+          <label>Wi-Fi SSID</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="wifi_ssid" maxlength="63" style="flex:1;">
+            <button type="button" class="sec" onclick="scanWifi()">Scan Wi-Fi</button>
+          </div>
+          <div id="scanList"></div>
+        </div>
+        <div class="row">
+          <label>Wi-Fi Password (leave unchanged to keep current)</label>
+          <div class="pw-wrap">
+            <input type="password" id="wifi_password" maxlength="63" autocomplete="new-password">
+            <button type="button" class="eye-btn" onclick="togglePw('wifi_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Home Assistant / MQTT Broker</h2>
+        <div class="grid2">
+          <div class="row">
+            <label>MQTT Broker Host / IP</label>
+            <input type="text" id="mqtt_host" maxlength="63" placeholder="e.g. 192.168.1.100">
+          </div>
+          <div class="row">
+            <label>MQTT Port</label>
+            <input type="number" id="mqtt_port" min="1" max="65535" value="1883">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="row">
+            <label>MQTT Username (optional)</label>
+            <input type="text" id="mqtt_user" maxlength="47">
+          </div>
+          <div class="row">
+            <label>MQTT Password (optional)</label>
+            <div class="pw-wrap">
+              <input type="password" id="mqtt_password" maxlength="63" autocomplete="new-password">
+              <button type="button" class="eye-btn" onclick="togglePw('mqtt_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>AM2303 / DHT22 Calibration Offsets</h2>
+        <div class="grid2">
+          <div class="row">
+            <label>Temperature Offset (&deg;C)</label>
+            <input type="number" step="0.1" id="temp_offset_c" value="0.0">
+          </div>
+          <div class="row">
+            <label>Humidity Offset (% RH)</label>
+            <input type="number" step="0.5" id="humid_offset_pct" value="0.0">
+          </div>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button type="button" onclick="saveConfig()">Save Configuration</button>
+        <button type="button" class="sec" onclick="triggerRefresh()">Full E-Paper Refresh</button>
+        <button type="button" class="red" onclick="rebootDevice()">Reboot ESP32</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const fields = ['device_name','hostname','locale','wifi_ssid','wifi_password',
+                'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct'];
+
+const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG  = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+document.querySelectorAll('.eye-btn').forEach(b => { b.innerHTML = EYE_OPEN_SVG; });
+
+function tickClock() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  document.getElementById('hdrClock').textContent = `${hh}:${mm}`;
+}
+tickClock();
+setInterval(tickClock, 10000);
+
+async function togglePw(id, btn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (el.type === 'password') {
+    if (el.value === '********') {
+      try {
+        const r = await fetch('/api/config?reveal=1');
+        const d = await r.json();
+        if (d.config && d.config[id] !== undefined) el.value = d.config[id];
+      } catch (e) {}
+    }
+    el.type = 'text';
+    btn.innerHTML = EYE_OFF_SVG;
+  } else {
+    el.type = 'password';
+    btn.innerHTML = EYE_OPEN_SVG;
+  }
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    const d = await r.json();
+    fields.forEach(k => {
+      const el = document.getElementById(k);
+      if (el && d.config[k] !== undefined) el.value = d.config[k];
+    });
+    updateStatus(d);
+  } catch (e) {}
+}
+
+function updateStatus(d) {
+  const s = d.status || {};
+  if (s.temp_valid && s.humid_valid) {
+    document.getElementById('liveSensor').innerHTML =
+      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; ${Number(s.humidity_pct).toFixed(0)} %`;
+  } else if (s.temp_valid) {
+    const src = s.sensor_source ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>` : '';
+    document.getElementById('liveSensor').innerHTML =
+      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; N/A${src}`;
+  } else {
+    document.getElementById('liveSensor').innerHTML =
+      `<span class="badge-err">Sensor: N/A</span>`;
+  }
+
+  const wf = s.wifi_connected
+    ? `<b>Wi-Fi:</b> ${s.ip} (${s.rssi} dBm)`
+    : `<span class="badge-err"><b>AP Mode:</b> ${s.ap_ssid} (192.168.4.1)</span>`;
+  const mq = s.mqtt_connected
+    ? `<b>Home Assistant MQTT:</b> OK`
+    : `<span class="badge-err"><b>MQTT:</b> Disconnected</span>`;
+  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}`;
+}
+
+async function saveConfig() {
+  const payload = {};
+  fields.forEach(k => {
+    const el = document.getElementById(k);
+    if (!el) return;
+    payload[k] = (el.type === 'number') ? Number(el.value) : el.value;
+  });
+  document.getElementById('msg').textContent = 'Saving to NVS...';
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json();
+    document.getElementById('msg').textContent = d.message || 'Saved!';
+    setTimeout(loadConfig, 800);
+  } catch (e) {
+    document.getElementById('msg').textContent = 'Connection changed or saving completed.';
+  }
+}
+
+async function scanWifi() {
+  const box = document.getElementById('scanList');
+  box.textContent = 'Scanning...';
+  try {
+    const r = await fetch('/api/scan');
+    const nets = await r.json();
+    box.innerHTML = '';
+    nets.forEach(n => {
+      const pill = document.createElement('span');
+      pill.className = 'net-pill';
+      pill.textContent = `${n.ssid} (${n.rssi} dBm)`;
+      pill.onclick = () => { document.getElementById('wifi_ssid').value = n.ssid; };
+      box.appendChild(pill);
+    });
+    if (nets.length === 0) box.textContent = 'No networks found.';
+  } catch (e) {
+    box.textContent = 'Scan failed.';
+  }
+}
+
+async function triggerRefresh() {
+  await fetch('/api/refresh', {method: 'POST'});
+  document.getElementById('msg').textContent = 'Triggered full e-paper display refresh!';
+}
+
+async function rebootDevice() {
+  if (!confirm('Reboot ESP32 now?')) return;
+  await fetch('/api/reboot', {method: 'POST'});
+  document.getElementById('msg').textContent = 'Rebooting...';
+}
+
+loadConfig();
+</script>
+</body>
+</html>)rawliteral";
+
+WebPortal::WebPortal()
+    : _server(80),
+      _apActive(false),
+      _liveTempC(NAN),
+      _liveTempValid(false),
+      _liveHumidPct(NAN),
+      _liveHumidValid(false),
+      _liveSensorSource("None"),
+      _liveMqttConnected(false),
+      _onConfigUpdated(nullptr),
+      _onRefreshRequested(nullptr) {
+}
+
+void WebPortal::begin(ConfigUpdatedCallback onConfigUpdated,
+                      ActionCallback onRefreshRequested,
+                      bool startFallbackAp) {
+    _onConfigUpdated    = onConfigUpdated;
+    _onRefreshRequested = onRefreshRequested;
+
+    uint64_t mac = ESP.getEfuseMac();
+    char suffix[8];
+    snprintf(suffix, sizeof(suffix), "%02X%02X",
+             (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
+    _apSsid = String("HA-EINK-TILE-") + suffix;
+
+    if (startFallbackAp) {
+        startApMode();
+    }
+
+    _server.on("/",            HTTP_GET,  [this]() { handleRoot(); });
+    _server.on("/api/config",  HTTP_GET,  [this]() { handleGetConfig(); });
+    _server.on("/api/config",  HTTP_POST, [this]() { handlePostConfig(); });
+    _server.on("/api/scan",    HTTP_GET,  [this]() { handleScanWifi(); });
+    _server.on("/api/refresh", HTTP_POST, [this]() { handlePostRefresh(); });
+    _server.on("/api/reboot",  HTTP_POST, [this]() { handlePostReboot(); });
+
+    // Captive portal probe endpoints for Android, iOS/macOS, and Windows
+    _server.on("/generate_204",        HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.on("/gen_204",             HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.on("/hotspot-detect.html", HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.on("/ncsi.txt",            HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.on("/connecttest.txt",     HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.on("/redirect",            HTTP_GET, [this]() { handleCaptiveRedirect(); });
+    _server.onNotFound([this]() {
+        if (_apActive) {
+            handleCaptiveRedirect();
+        } else {
+            _server.send(404, "text/plain", "Not Found");
+        }
+    });
+
+    _server.begin();
+    Serial.println("[HTTP] Web configuration portal listening on port 80.");
+}
+
+void WebPortal::startApMode() {
+    if (_apActive) return;
+
+    WiFi.mode(hasConfiguredWifi() ? WIFI_AP_STA : WIFI_AP);
+    WiFi.softAPConfig(kApIp, kApIp, kApNetmask);
+    WiFi.softAP(_apSsid.c_str());
+    delay(100);
+
+    _dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+    _dnsServer.start(kDnsPort, "*", kApIp);
+    _apActive = true;
+
+    Serial.println("==================================================");
+    Serial.printf("[AP] Started Setup Wi-Fi AP: %s\r\n", _apSsid.c_str());
+    Serial.printf("[AP] Setup URL:              http://%s/\r\n", WiFi.softAPIP().toString().c_str());
+    Serial.println("==================================================");
+}
+
+void WebPortal::stopApMode() {
+    if (!_apActive) return;
+    _dnsServer.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    _apActive = false;
+    Serial.println("[AP] Stopped Setup Wi-Fi AP (Station connected).");
+}
+
+void WebPortal::loop() {
+    if (_apActive) {
+        _dnsServer.processNextRequest();
+    }
+    _server.handleClient();
+}
+
+void WebPortal::updateLiveMetrics(float tempC,
+                                  bool tempValid,
+                                  float humidPct,
+                                  bool humidValid,
+                                  const char* sensorSource,
+                                  bool mqttConnected) {
+    _liveTempC         = tempC;
+    _liveTempValid     = tempValid;
+    _liveHumidPct      = humidPct;
+    _liveHumidValid    = humidValid;
+    _liveSensorSource  = sensorSource ? sensorSource : "None";
+    _liveMqttConnected = mqttConnected;
+}
+
+void WebPortal::handleRoot() {
+    _server.send_P(200, "text/html", kPortalHtml);
+}
+
+void WebPortal::handleCaptiveRedirect() {
+    _server.sendHeader("Location", String("http://") + kApIp.toString() + "/", true);
+    _server.send(302, "text/plain", "");
+}
+
+void WebPortal::handleGetConfig() {
+    bool reveal = (_server.hasArg("reveal") && _server.arg("reveal") == "1");
+    JsonDocument doc;
+    JsonObject cfg = doc["config"].to<JsonObject>();
+    serializeAppConfigJson(cfg, !reveal);
+
+    JsonObject st = doc["status"].to<JsonObject>();
+    bool wfConn          = (WiFi.status() == WL_CONNECTED);
+    st["wifi_connected"] = wfConn;
+    st["ip"]             = wfConn ? WiFi.localIP().toString() : "";
+    st["rssi"]           = wfConn ? WiFi.RSSI() : 0;
+    st["ap_active"]      = _apActive;
+    st["ap_ssid"]        = _apSsid;
+    st["mqtt_connected"] = _liveMqttConnected;
+    st["sensor_valid"]   = _liveTempValid;
+    st["temp_valid"]     = _liveTempValid;
+    st["humid_valid"]    = _liveHumidValid;
+    st["sensor_source"]  = _liveSensorSource;
+    st["temperature_c"]  = _liveTempC;
+    st["humidity_pct"]   = _liveHumidPct;
+
+    String out;
+    serializeJson(doc, out);
+    _server.send(200, "application/json", out);
+}
+
+void WebPortal::handlePostConfig() {
+    if (!_server.hasArg("plain")) {
+        _server.send(400, "application/json", "{\"error\":\"Missing JSON body\"}");
+        return;
+    }
+
+    JsonDocument inDoc;
+    DeserializationError err = deserializeJson(inDoc, _server.arg("plain"));
+    if (err) {
+        _server.send(400, "application/json", String("{\"error\":\"") + err.c_str() + "\"}");
+        return;
+    }
+
+    bool wifiChanged = false, mqttChanged = false;
+    updateAppConfigFromJson(inDoc.as<JsonObjectConst>(), wifiChanged, mqttChanged);
+    saveAppConfig();
+
+    JsonDocument outDoc;
+    outDoc["ok"]      = true;
+    outDoc["message"] = wifiChanged
+                            ? "Saved to NVS! Reconnecting Wi-Fi..."
+                            : "Saved to NVS!";
+    serializeAppConfigJson(outDoc["config"].to<JsonObject>(), true);
+
+    String out;
+    serializeJson(outDoc, out);
+    _server.send(200, "application/json", out);
+
+    if (_onConfigUpdated) {
+        _onConfigUpdated(wifiChanged, mqttChanged);
+    }
+}
+
+void WebPortal::handleScanWifi() {
+    int n = WiFi.scanNetworks(false, false);
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    for (int i = 0; i < n; i++) {
+        String ssid = WiFi.SSID(i);
+        if (ssid.length() == 0) continue;
+        JsonObject o = arr.add<JsonObject>();
+        o["ssid"] = ssid;
+        o["rssi"] = WiFi.RSSI(i);
+        o["open"] = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+    }
+    WiFi.scanDelete();
+
+    String out;
+    serializeJson(doc, out);
+    _server.send(200, "application/json", out);
+}
+
+void WebPortal::handlePostRefresh() {
+    if (_onRefreshRequested) {
+        _onRefreshRequested();
+    }
+    _server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebPortal::handlePostReboot() {
+    _server.send(200, "application/json", "{\"ok\":true}");
+    delay(200);
+    ESP.restart();
+}

@@ -1,0 +1,234 @@
+#include "ha_mqtt.h"
+#include "app_config.h"
+#include "config.h"
+#include <ArduinoJson.h>
+
+HaMqtt* HaMqtt::_instance = nullptr;
+
+HaMqtt::HaMqtt()
+    : _mqtt(_wifiClient),
+      _lastConnectAttemptMs(0),
+      _onRefresh(nullptr),
+      _onMessage(nullptr) {
+    _instance = this;
+}
+
+void HaMqtt::begin(RefreshCallback onRefresh, MessageCallback onMessage) {
+    _onRefresh = onRefresh;
+    _onMessage = onMessage;
+
+    // Build unique ID from ESP32 MAC address (last 3 bytes)
+    uint64_t mac = ESP.getEfuseMac();
+    char macSuffix[16];
+    snprintf(macSuffix, sizeof(macSuffix), "%02x%02x%02x",
+             (uint8_t)(mac >> 24), (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
+
+    _deviceId        = String("ha_eink_tile_") + macSuffix;
+    _baseTopic       = _deviceId;
+    _stateTopic      = _baseTopic + "/state";
+    _availTopic      = _baseTopic + "/status";
+    _cmdRefreshTopic = _baseTopic + "/cmd/refresh";
+    _cmdTextTopic    = _baseTopic + "/cmd/text";
+    _stateTextTopic  = _baseTopic + "/text";
+
+    // Increase buffer size for Home Assistant Auto-Discovery JSON payloads
+    _mqtt.setBufferSize(1024);
+    _mqtt.setServer(gAppConfig.mqttHost, gAppConfig.mqttPort);
+    _mqtt.setCallback(mqttCallbackTrampoline);
+}
+
+void HaMqtt::reconnect() {
+    if (_mqtt.connected()) {
+        _mqtt.disconnect();
+    }
+    _mqtt.setServer(gAppConfig.mqttHost, gAppConfig.mqttPort);
+    _lastConnectAttemptMs = 0;
+}
+
+bool HaMqtt::isConnected() {
+    return WiFi.status() == WL_CONNECTED && _mqtt.connected();
+}
+
+void HaMqtt::loop() {
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (strlen(gAppConfig.mqttHost) == 0) return;
+
+    if (!_mqtt.connected()) {
+        uint32_t now = millis();
+        if (_lastConnectAttemptMs == 0 || (now - _lastConnectAttemptMs >= 15000UL)) {
+            _lastConnectAttemptMs = now;
+            tryConnect();
+        }
+    } else {
+        _mqtt.loop();
+    }
+}
+
+void HaMqtt::tryConnect() {
+    Serial.printf("[MQTT] Connecting to %s:%u as %s...\r\n",
+                  gAppConfig.mqttHost, gAppConfig.mqttPort, _deviceId.c_str());
+
+    bool ok;
+    if (strlen(gAppConfig.mqttUser) > 0) {
+        ok = _mqtt.connect(_deviceId.c_str(), gAppConfig.mqttUser, gAppConfig.mqttPassword,
+                           _availTopic.c_str(), 0, true, "offline");
+    } else {
+        ok = _mqtt.connect(_deviceId.c_str(),
+                           _availTopic.c_str(), 0, true, "offline");
+    }
+
+    if (ok) {
+        Serial.println("[MQTT] Connected! Publishing Home Assistant Auto-Discovery...");
+        _mqtt.publish(_availTopic.c_str(), "online", true);
+        _mqtt.subscribe(_cmdRefreshTopic.c_str());
+        _mqtt.subscribe(_cmdTextTopic.c_str());
+        publishDiscovery();
+    } else {
+        Serial.printf("[MQTT] Connect failed (rc=%d), will retry in 15s.\r\n", _mqtt.state());
+    }
+}
+
+static void addDeviceBlock(JsonDocument& doc, const String& deviceId) {
+    JsonObject dev = doc["device"].to<JsonObject>();
+    JsonArray ids  = dev["identifiers"].to<JsonArray>();
+    ids.add(deviceId);
+    dev["name"]              = gAppConfig.deviceName;
+    dev["model"]             = "2.66\" BWR E-Paper (E2266JS0C1) + AM2303";
+    dev["manufacturer"]      = "DIY (ESP32 / Pervasive Displays)";
+    dev["sw_version"]        = "1.0.0";
+    if (WiFi.status() == WL_CONNECTED) {
+        dev["configuration_url"] = String("http://") + WiFi.localIP().toString() + "/";
+    }
+}
+
+void HaMqtt::publishDiscovery() {
+    String payload;
+
+    // 1. Temperature Sensor
+    {
+        JsonDocument doc;
+        doc["name"]                  = "Temperature";
+        doc["unique_id"]             = _deviceId + "_temperature";
+        doc["state_topic"]           = _stateTopic;
+        doc["availability_topic"]    = _availTopic;
+        doc["device_class"]          = "temperature";
+        doc["state_class"]           = "measurement";
+        doc["unit_of_measurement"]   = "°C";
+        doc["value_template"]        = "{{ value_json.temperature }}";
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/sensor/" + _deviceId + "/temperature/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
+
+    // 2. Humidity Sensor
+    {
+        payload = "";
+        JsonDocument doc;
+        doc["name"]                  = "Humidity";
+        doc["unique_id"]             = _deviceId + "_humidity";
+        doc["state_topic"]           = _stateTopic;
+        doc["availability_topic"]    = _availTopic;
+        doc["device_class"]          = "humidity";
+        doc["state_class"]           = "measurement";
+        doc["unit_of_measurement"]   = "%";
+        doc["value_template"]        = "{{ value_json.humidity }}";
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/sensor/" + _deviceId + "/humidity/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
+
+    // 3. Wi-Fi Signal Strength (RSSI)
+    {
+        payload = "";
+        JsonDocument doc;
+        doc["name"]                  = "Wi-Fi Signal";
+        doc["unique_id"]             = _deviceId + "_rssi";
+        doc["state_topic"]           = _stateTopic;
+        doc["availability_topic"]    = _availTopic;
+        doc["device_class"]          = "signal_strength";
+        doc["state_class"]           = "measurement";
+        doc["unit_of_measurement"]   = "dBm";
+        doc["entity_category"]       = "diagnostic";
+        doc["value_template"]        = "{{ value_json.rssi }}";
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/sensor/" + _deviceId + "/rssi/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
+
+    // 4. Refresh Display Button
+    {
+        payload = "";
+        JsonDocument doc;
+        doc["name"]                  = "Refresh Display";
+        doc["unique_id"]             = _deviceId + "_refresh";
+        doc["command_topic"]         = _cmdRefreshTopic;
+        doc["availability_topic"]    = _availTopic;
+        doc["icon"]                  = "mdi:refresh";
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/button/" + _deviceId + "/refresh/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
+
+    // 5. Custom Status Text Entity (for displaying Home Assistant messages on bottom bar)
+    {
+        payload = "";
+        JsonDocument doc;
+        doc["name"]                  = "Display Status Text";
+        doc["unique_id"]             = _deviceId + "_text";
+        doc["command_topic"]         = _cmdTextTopic;
+        doc["state_topic"]           = _stateTextTopic;
+        doc["availability_topic"]    = _availTopic;
+        doc["icon"]                  = "mdi:message-text-outline";
+        doc["max"]                   = 42;
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/text/" + _deviceId + "/text/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
+}
+
+void HaMqtt::publishState(float temperatureC, bool tempValid, float humidityPct, bool humidValid) {
+    if (!isConnected()) return;
+
+    JsonDocument doc;
+    if (tempValid && !isnan(temperatureC)) {
+        doc["temperature"] = serialized(String(temperatureC, 1));
+    }
+    if (humidValid && !isnan(humidityPct)) {
+        doc["humidity"]    = serialized(String(humidityPct, 1));
+    }
+    doc["rssi"] = WiFi.RSSI();
+
+    String payload;
+    serializeJson(doc, payload);
+    _mqtt.publish(_stateTopic.c_str(), payload.c_str(), true);
+    Serial.printf("[MQTT] Published state to %s: %s\r\n", _stateTopic.c_str(), payload.c_str());
+}
+
+void HaMqtt::mqttCallbackTrampoline(char* topic, byte* payload, unsigned int length) {
+    if (_instance) {
+        _instance->handleMessage(topic, payload, length);
+    }
+}
+
+void HaMqtt::handleMessage(char* topic, byte* payload, unsigned int length) {
+    String msg;
+    msg.reserve(length + 1);
+    for (unsigned int i = 0; i < length; i++) {
+        msg += (char)payload[i];
+    }
+
+    String topicStr(topic);
+    Serial.printf("[MQTT] Received on %s: %s\r\n", topic, msg.c_str());
+
+    if (topicStr == _cmdRefreshTopic) {
+        if (_onRefresh) _onRefresh();
+    } else if (topicStr == _cmdTextTopic) {
+        _mqtt.publish(_stateTextTopic.c_str(), msg.c_str(), true);
+        if (_onMessage) _onMessage(msg);
+    }
+}

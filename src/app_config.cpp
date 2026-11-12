@@ -1,0 +1,289 @@
+#include "app_config.h"
+#include "config.h"
+#include <Preferences.h>
+#include <WiFi.h>
+
+AppConfig gAppConfig;
+static Preferences sPrefs;
+static String sSerialLine;
+
+static const char* const kNvsNamespace = "eink_tile";
+static const char* const kPasswordMask = "********";
+
+static void safeCopyStr(char* dst, size_t dstSize, const char* src) {
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    strncpy(dst, src, dstSize - 1);
+    dst[dstSize - 1] = '\0';
+}
+
+void setDefaultAppConfig() {
+    memset(&gAppConfig, 0, sizeof(gAppConfig));
+    safeCopyStr(gAppConfig.deviceName,   sizeof(gAppConfig.deviceName),   DEFAULT_DEVICE_NAME);
+    safeCopyStr(gAppConfig.hostname,     sizeof(gAppConfig.hostname),     DEFAULT_HOSTNAME);
+    safeCopyStr(gAppConfig.locale,       sizeof(gAppConfig.locale),       DEFAULT_LOCALE);
+    safeCopyStr(gAppConfig.wifiSsid,     sizeof(gAppConfig.wifiSsid),     "");
+    safeCopyStr(gAppConfig.wifiPassword, sizeof(gAppConfig.wifiPassword), "");
+    safeCopyStr(gAppConfig.mqttHost,     sizeof(gAppConfig.mqttHost),     "");
+    gAppConfig.mqttPort = DEFAULT_MQTT_PORT;
+    safeCopyStr(gAppConfig.mqttUser,     sizeof(gAppConfig.mqttUser),     "");
+    safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), "");
+    gAppConfig.tempOffsetC    = 0.0f;
+    gAppConfig.humidOffsetPct = 0.0f;
+}
+
+void loadAppConfig() {
+    setDefaultAppConfig();
+
+    if (!sPrefs.begin(kNvsNamespace, true)) {
+        Serial.println("[CFG] NVS namespace 'eink_tile' not initialized yet; using defaults.");
+        return;
+    }
+
+    if (sPrefs.isKey("dev_name")) {
+        String s = sPrefs.getString("dev_name", DEFAULT_DEVICE_NAME);
+        safeCopyStr(gAppConfig.deviceName, sizeof(gAppConfig.deviceName), s.c_str());
+    }
+    if (sPrefs.isKey("hostname")) {
+        String s = sPrefs.getString("hostname", DEFAULT_HOSTNAME);
+        safeCopyStr(gAppConfig.hostname, sizeof(gAppConfig.hostname), s.c_str());
+    }
+    if (sPrefs.isKey("locale")) {
+        String s = sPrefs.getString("locale", DEFAULT_LOCALE);
+        safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), s.c_str());
+    }
+    if (sPrefs.isKey("wifi_ssid")) {
+        String s = sPrefs.getString("wifi_ssid", "");
+        safeCopyStr(gAppConfig.wifiSsid, sizeof(gAppConfig.wifiSsid), s.c_str());
+    }
+    if (sPrefs.isKey("wifi_pass")) {
+        String s = sPrefs.getString("wifi_pass", "");
+        safeCopyStr(gAppConfig.wifiPassword, sizeof(gAppConfig.wifiPassword), s.c_str());
+    }
+    if (sPrefs.isKey("mqtt_host")) {
+        String s = sPrefs.getString("mqtt_host", "");
+        safeCopyStr(gAppConfig.mqttHost, sizeof(gAppConfig.mqttHost), s.c_str());
+    }
+    if (sPrefs.isKey("mqtt_port")) {
+        gAppConfig.mqttPort = sPrefs.getUShort("mqtt_port", DEFAULT_MQTT_PORT);
+    }
+    if (sPrefs.isKey("mqtt_user")) {
+        String s = sPrefs.getString("mqtt_user", "");
+        safeCopyStr(gAppConfig.mqttUser, sizeof(gAppConfig.mqttUser), s.c_str());
+    }
+    if (sPrefs.isKey("mqtt_pass")) {
+        String s = sPrefs.getString("mqtt_pass", "");
+        safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), s.c_str());
+    }
+    if (sPrefs.isKey("temp_c100")) {
+        int16_t c100 = sPrefs.getShort("temp_c100", 0);
+        gAppConfig.tempOffsetC = (float)c100 / 100.0f;
+    }
+    if (sPrefs.isKey("hum_p100")) {
+        int16_t p100 = sPrefs.getShort("hum_p100", 0);
+        gAppConfig.humidOffsetPct = (float)p100 / 100.0f;
+    }
+
+    sPrefs.end();
+
+    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%)\r\n",
+                  gAppConfig.deviceName,
+                  gAppConfig.hostname,
+                  gAppConfig.locale,
+                  gAppConfig.wifiSsid,
+                  gAppConfig.mqttHost,
+                  (unsigned)gAppConfig.mqttPort,
+                  gAppConfig.tempOffsetC,
+                  gAppConfig.humidOffsetPct);
+}
+
+void saveAppConfig() {
+    if (!sPrefs.begin(kNvsNamespace, false)) {
+        Serial.println("[CFG] ERROR: Failed to open NVS namespace 'eink_tile' for writing!");
+        return;
+    }
+
+    sPrefs.putString("dev_name",  gAppConfig.deviceName);
+    sPrefs.putString("hostname",  gAppConfig.hostname);
+    sPrefs.putString("locale",    gAppConfig.locale);
+    sPrefs.putString("wifi_ssid", gAppConfig.wifiSsid);
+    sPrefs.putString("wifi_pass", gAppConfig.wifiPassword);
+    sPrefs.putString("mqtt_host", gAppConfig.mqttHost);
+    sPrefs.putUShort("mqtt_port", gAppConfig.mqttPort);
+    sPrefs.putString("mqtt_user", gAppConfig.mqttUser);
+    sPrefs.putString("mqtt_pass", gAppConfig.mqttPassword);
+    sPrefs.putShort("temp_c100",  (int16_t)lroundf(gAppConfig.tempOffsetC * 100.0f));
+    sPrefs.putShort("hum_p100",   (int16_t)lroundf(gAppConfig.humidOffsetPct * 100.0f));
+
+    sPrefs.end();
+    Serial.println("[CFG] Saved configuration to NVS ('eink_tile').");
+}
+
+bool hasConfiguredWifi() {
+    return strlen(gAppConfig.wifiSsid) > 0 &&
+           strcmp(gAppConfig.wifiSsid, "YOUR_WIFI_SSID") != 0;
+}
+
+void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
+    obj["device_name"]      = gAppConfig.deviceName;
+    obj["hostname"]         = gAppConfig.hostname;
+    obj["locale"]           = gAppConfig.locale;
+    obj["wifi_ssid"]        = gAppConfig.wifiSsid;
+    if (maskPasswords) {
+        obj["wifi_password"] = (strlen(gAppConfig.wifiPassword) > 0) ? kPasswordMask : "";
+    } else {
+        obj["wifi_password"] = gAppConfig.wifiPassword;
+    }
+    obj["mqtt_host"]        = gAppConfig.mqttHost;
+    obj["mqtt_port"]        = gAppConfig.mqttPort;
+    obj["mqtt_user"]        = gAppConfig.mqttUser;
+    if (maskPasswords) {
+        obj["mqtt_password"] = (strlen(gAppConfig.mqttPassword) > 0) ? kPasswordMask : "";
+    } else {
+        obj["mqtt_password"] = gAppConfig.mqttPassword;
+    }
+    obj["temp_offset_c"]    = serialized(String(gAppConfig.tempOffsetC, 2));
+    obj["humid_offset_pct"] = serialized(String(gAppConfig.humidOffsetPct, 2));
+}
+
+bool updateAppConfigFromJson(JsonObjectConst obj, bool& outWifiChanged, bool& outMqttChanged) {
+    outWifiChanged = false;
+    outMqttChanged = false;
+    bool anyChanged = false;
+
+    if (!obj["device_name"].isNull()) {
+        const char* v = obj["device_name"].as<const char*>();
+        if (v && strcmp(v, gAppConfig.deviceName) != 0) {
+            safeCopyStr(gAppConfig.deviceName, sizeof(gAppConfig.deviceName), v);
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["hostname"].isNull()) {
+        const char* v = obj["hostname"].as<const char*>();
+        if (v && strlen(v) > 0 && strcmp(v, gAppConfig.hostname) != 0) {
+            safeCopyStr(gAppConfig.hostname, sizeof(gAppConfig.hostname), v);
+            outWifiChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["locale"].isNull()) {
+        const char* v = obj["locale"].as<const char*>();
+        if (v && (strcmp(v, "de") == 0 || strcmp(v, "en") == 0) && strcmp(v, gAppConfig.locale) != 0) {
+            safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), v);
+            anyChanged = true;
+        }
+    }
+    if (!obj["wifi_ssid"].isNull()) {
+        const char* v = obj["wifi_ssid"].as<const char*>();
+        if (v && strcmp(v, gAppConfig.wifiSsid) != 0) {
+            safeCopyStr(gAppConfig.wifiSsid, sizeof(gAppConfig.wifiSsid), v);
+            outWifiChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["wifi_password"].isNull()) {
+        const char* v = obj["wifi_password"].as<const char*>();
+        if (v && strcmp(v, kPasswordMask) != 0 && strcmp(v, gAppConfig.wifiPassword) != 0) {
+            safeCopyStr(gAppConfig.wifiPassword, sizeof(gAppConfig.wifiPassword), v);
+            outWifiChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["mqtt_host"].isNull()) {
+        const char* v = obj["mqtt_host"].as<const char*>();
+        if (v && strcmp(v, gAppConfig.mqttHost) != 0) {
+            safeCopyStr(gAppConfig.mqttHost, sizeof(gAppConfig.mqttHost), v);
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["mqtt_port"].isNull()) {
+        uint16_t p = obj["mqtt_port"].as<uint16_t>();
+        if (p > 0 && p != gAppConfig.mqttPort) {
+            gAppConfig.mqttPort = p;
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["mqtt_user"].isNull()) {
+        const char* v = obj["mqtt_user"].as<const char*>();
+        if (v && strcmp(v, gAppConfig.mqttUser) != 0) {
+            safeCopyStr(gAppConfig.mqttUser, sizeof(gAppConfig.mqttUser), v);
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["mqtt_password"].isNull()) {
+        const char* v = obj["mqtt_password"].as<const char*>();
+        if (v && strcmp(v, kPasswordMask) != 0 && strcmp(v, gAppConfig.mqttPassword) != 0) {
+            safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), v);
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+    }
+    if (!obj["temp_offset_c"].isNull()) {
+        float f = obj["temp_offset_c"].as<float>();
+        if (fabsf(f - gAppConfig.tempOffsetC) > 0.001f) {
+            gAppConfig.tempOffsetC = f;
+            anyChanged = true;
+        }
+    }
+    if (!obj["humid_offset_pct"].isNull()) {
+        float f = obj["humid_offset_pct"].as<float>();
+        if (fabsf(f - gAppConfig.humidOffsetPct) > 0.001f) {
+            gAppConfig.humidOffsetPct = f;
+            anyChanged = true;
+        }
+    }
+
+    return anyChanged;
+}
+
+void pollSerialConfigCommands(ConfigUpdatedCallback onUpdated) {
+    while (Serial.available() > 0) {
+        char c = (char)Serial.read();
+        if (c == '\r') continue;
+        if (c == '\n') {
+            sSerialLine.trim();
+            if (sSerialLine == "GET_CONFIG") {
+                JsonDocument doc;
+                JsonObject obj = doc.to<JsonObject>();
+                serializeAppConfigJson(obj, true);
+                obj["wifi_connected"] = (WiFi.status() == WL_CONNECTED);
+                obj["wifi_ip"]        = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
+                String out;
+                serializeJson(doc, out);
+                Serial.printf("[CFG-JSON] %s\r\n", out.c_str());
+            } else if (sSerialLine.startsWith("CONFIG ")) {
+                String jsonPart = sSerialLine.substring(7);
+                JsonDocument doc;
+                DeserializationError err = deserializeJson(doc, jsonPart);
+                if (err) {
+                    Serial.printf("[CFG-ERR] Invalid JSON: %s\r\n", err.c_str());
+                } else {
+                    bool wifiChanged = false, mqttChanged = false;
+                    updateAppConfigFromJson(doc.as<JsonObjectConst>(), wifiChanged, mqttChanged);
+                    saveAppConfig();
+                    Serial.println("[CFG-OK] Saved configuration to NVS.");
+                    if (onUpdated) {
+                        onUpdated(wifiChanged, mqttChanged);
+                    }
+                    JsonDocument outDoc;
+                    JsonObject obj = outDoc.to<JsonObject>();
+                    serializeAppConfigJson(obj, true);
+                    obj["wifi_connected"] = (WiFi.status() == WL_CONNECTED);
+                    obj["wifi_ip"]        = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
+                    String out;
+                    serializeJson(outDoc, out);
+                    Serial.printf("[CFG-JSON] %s\r\n", out.c_str());
+                }
+            }
+            sSerialLine = "";
+        } else if (sSerialLine.length() < 1024) {
+            sSerialLine += c;
+        }
+    }
+}

@@ -1,0 +1,52 @@
+#pragma once
+
+// ============================================================================
+// Default Device & Network Settings (Overridden at runtime by NVS / Web UI)
+// ============================================================================
+// Credentials (Wi-Fi SSID/password, MQTT host/user/password, device name,
+// locale, and sensor offsets) are stored in ESP32 Non-Volatile Storage (NVS)
+// namespace "eink_tile" and can be configured via:
+//   1. Web UI at http://<device-ip>/ (or First-Time SoftAP http://192.168.4.1/)
+//   2. CLI / esptool provisioning: ./scripts/configure.py
+#define DEFAULT_DEVICE_NAME "HA E-Ink Tile"
+#define DEFAULT_HOSTNAME    "ha-eink-tile"
+#define DEFAULT_LOCALE      "de"
+#define DEFAULT_MQTT_PORT   1883
+
+// ============================================================================
+// Time / NTP Configuration (Europe/Berlin CET/CEST)
+// ============================================================================
+#define NTP_SERVER_1        "pool.ntp.org"
+#define NTP_SERVER_2        "time.nist.gov"
+#define TZ_INFO             "CET-1CEST,M3.5.0,M10.5.0/3"
+
+// ============================================================================
+// AM2303 / DHT22 Sensor Configuration
+// ============================================================================
+// Safe free GPIOs on Waveshare ESP32 Driver Board: GPIO 32, 33, 21, 22, 16, 17, 4
+// (Avoid 34, 35, 36, 39 as they are INPUT-ONLY on ESP32 and cannot drive AM2303/DHT22!)
+// (Avoid 13, 14, 15, 25, 26, 27 which are used by the e-paper panel)
+#define DHT_PIN             32
+#define DHT_TYPE            DHT22   // AM2303 / AM2302 = DHT22
+
+// ============================================================================
+// Update Intervals & Thresholds
+// ============================================================================
+// How often to read the AM2303 sensor and publish to MQTT (ms)
+#define SENSOR_INTERVAL_MS          60000UL       // 1 minute
+
+// Minimum time between e-paper screen updates when sensor or clock changes (ms)
+// Note: Full 3-color BWR refresh takes ~17.4s; updating every 5 min balances
+// clock/sensor freshness with panel longevity.
+#define DISPLAY_MIN_INTERVAL_MS     300000UL      // 5 minutes
+
+// Mandatory refresh interval to prevent image sticking per E2266JS0C1 datasheet
+#define DISPLAY_MAX_INTERVAL_MS     86400000UL    // 24 hours
+
+// Minimum sensor change to trigger a display refresh (after DISPLAY_MIN_INTERVAL_MS)
+#define TEMP_DELTA_THRESHOLD_C      0.2f
+#define HUMID_DELTA_THRESHOLD_PCT   1.0f
+
+// Set to 1 to refresh the e-paper every minute using fast flicker-free updates
+// (with a full 3-color refresh on the hour), or 0 to refresh every 5 minutes.
+#define REFRESH_EVERY_MINUTE        1

@@ -1,0 +1,83 @@
+# ha-eink-tile
+
+[![Built with PlatformIO](https://img.shields.io/badge/Built%20with-PlatformIO-E37B0D?style=flat&logo=platformio&logoColor=white)](https://platformio.org/)
+[![Built with Google Antigravity](https://img.shields.io/badge/Built%20with-Google%20Antigravity-c61e1e?style=flat&logo=google&logoColor=white)](https://antigravity.google)
+
+ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.66" 3-color (Black/White/Red) e-paper display** (`Pervasive Displays E2266JS0C1`, `296×152`) and an **`AM2303` / `DHT22`** temperature & humidity sensor.
+
+![ha-eink-tile e-paper dashboard](docs/display.20261112.jpg)
+
+## Features
+
+- 🎨 **2-Pass Anti-Aliased E-Paper Rendering:**
+  - Flicker-free fast differential B/W updates (`~1.1 s`) every minute while preserving the Red titlebar, paired with an automatic hourly full 3-color One-Time Programmable (OTP) factory-waveform refresh (`~17.4 s`).
+  - Custom 2-pass waveform Look-Up Tables (LUTs) for 4-level Grayscale and Shades-of-Red anti-aliasing using pre-rasterized 2-bit `Roboto` fonts ([`include/roboto_2bpp.h`](include/roboto_2bpp.h), generated via [`scripts/gen_fonts.py`](scripts/gen_fonts.py)).
+- 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons, and custom status text pushed from Home Assistant.
+- 🌡️ **Built-in Fallback Temperature Sensor:** If no external `AM2303`/`DHT22` sensor is connected, automatically falls back to reading the e-paper panel's internal `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution), displaying `N/A` for humidity and omitting the comfort smiley.
+- 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
+- 🔐 **Zero Hardcoded Secrets:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and can be managed via Web UI, First-Time SoftAP, USB Serial, or `esptool.py`.
+- 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
+
+## Hardware
+
+- **[Waveshare E-Paper ESP32 Driver Board](https://www.waveshare.com/wiki/E-Paper_ESP32_Driver_Board)**
+  - Set the onboard **`A/B` display current-sense switch to `A`** (`0.47 Ω`, required by the `E2266JS0C1` booster circuit).
+  - Connects directly via the onboard 24-pin FPC connector (`SCK=13`, `MOSI=14`, `CS=15`, `BUSY=25`, `RST=26`, `DC=27`).
+- **2.66" 3-Color BWR E-Paper Panel (`Pervasive Displays E2266JS0C1` / `SE2266JS0C1`, `152×296`)**
+  - Salvaged from a second-hand supermarket electronic shelf label (*VUSION 2.6 BWR GU440, Model EDG2-0260-A*), disassembled to reuse only the bare panel.
+- **`AM2303` / `DHT22` Temperature & Humidity Sensor**
+
+### Sensor Wiring (`AM2303` / `DHT22`)
+
+> **TODO:** Add final wiring diagram / pin header photo once the replacement sensor is mounted.
+
+| `AM2303` / `DHT22` Pin | Waveshare ESP32 Board | Notes |
+| :--- | :--- | :--- |
+| `VCC` (`+`) | `3V3` | `3.3 V` supply |
+| `DATA` (`OUT`) | `GPIO 32` | Configured via `DHT_PIN` in [`include/config.h`](include/config.h) *(add `4.7 kΩ–10 kΩ` pull-up to `3V3` if using a bare 4-pin sensor without breakout pull-up)* |
+| `GND` (`-`) | `GND` | Ground |
+
+*(Avoid ESP32 input-only pins `34, 35, 36, 39` and e-paper SPI/control pins `13, 14, 15, 25, 26, 27`.)*
+
+## Building & Flashing
+
+Built with [PlatformIO](https://platformio.org/):
+
+```bash
+pio run -t upload
+```
+
+## Configuration & Provisioning
+
+All credentials and device settings are stored in ESP32 Non-Volatile Storage (NVS, namespace `eink_tile`) at flash offset `0x9000` and survive firmware updates:
+
+1. **CLI / `esptool.py` Direct NVS Flash (no phone AP switching needed):**
+   ```bash
+   ./scripts/configure.py --flash-nvs \
+     --ssid "YourWiFi" --wifi-pass "YourPassword" \
+     --hostname "ha-eink-tile-1" --locale de \
+     --mqtt-host "YourMqttServer" --mqtt-port 1883 \
+     --mqtt-user "mqtt-user" --mqtt-pass "YourMqttPassword"
+   ```
+2. **Inspect NVS or Update Live via USB Serial (`/dev/ttyACM0`):**
+   ```bash
+   # Read & decode NVS partition directly via esptool.py
+   ./scripts/configure.py --read-nvs
+
+   # Read or update single settings live over Serial without rebooting
+   ./scripts/configure.py --serial --get
+   ./scripts/configure.py --serial --locale en --humid-offset 15.0
+   ```
+3. **Web UI & First-Time SoftAP:**
+   - When connected to Wi-Fi, open `http://<device-ip>/` in any browser (or click **Visit** on the device page in Home Assistant).
+   - On an unconfigured device (or if Wi-Fi is unreachable at boot), the ESP32 starts an open AP named `HA-EINK-TILE-XXXX` and displays `AP: HA-EINK-TILE-XXXX | 192.168.4.1` on the e-paper status bar. Connect and browse to `http://192.168.4.1/`.
+
+## Acknowledgments
+
+Developed with the assistance of [Google Antigravity](https://antigravity.google).
+
+## License & Disclaimer
+
+Licensed under the [MIT License](LICENSE.md) (with pre-rasterized `Roboto` font bitmaps under Apache License 2.0; see [`NOTICE.md`](NOTICE.md)).
+
+*Product and brand names mentioned in hardware compatibility notes (such as Waveshare, Pervasive Displays, and VUSION) are trademarks of their respective owners; this project is independent and not affiliated with or endorsed by them.*
