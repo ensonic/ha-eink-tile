@@ -93,7 +93,7 @@ static void addDeviceBlock(JsonDocument& doc, const String& deviceId) {
     JsonArray ids  = dev["identifiers"].to<JsonArray>();
     ids.add(deviceId);
     dev["name"]              = gAppConfig.deviceName;
-    dev["model"]             = "2.66\" BWR E-Paper (E2266JS0C1) + AM2303";
+    dev["model"]             = "2.66\" BWR E-Paper (E2266JS0C1)";
     dev["manufacturer"]      = "DIY (ESP32 / Pervasive Displays)";
     dev["sw_version"]        = "1.0.0";
     if (WiFi.status() == WL_CONNECTED) {

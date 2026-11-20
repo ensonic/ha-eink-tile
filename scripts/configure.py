@@ -48,6 +48,7 @@ DEFAULT_CONFIG = {
     "device_name": "HA E-Ink Tile",
     "hostname": "ha-eink-tile",
     "locale": "de",
+    "sensor_type": "auto",
     "wifi_ssid": "",
     "wifi_password": "",
     "mqtt_host": "",
@@ -112,6 +113,7 @@ def build_nvs_partition(cfg: dict) -> bytes:
     add_sz("dev_name", str(cfg.get("device_name", DEFAULT_CONFIG["device_name"])))
     add_sz("hostname", str(cfg.get("hostname", DEFAULT_CONFIG["hostname"])))
     add_sz("locale", str(cfg.get("locale", DEFAULT_CONFIG["locale"])))
+    add_sz("sensor", str(cfg.get("sensor_type", DEFAULT_CONFIG["sensor_type"])))
     add_sz("wifi_ssid", str(cfg.get("wifi_ssid", "")))
     add_sz("wifi_pass", str(cfg.get("wifi_password", "")))
     add_sz("mqtt_host", str(cfg.get("mqtt_host", "")))
@@ -205,6 +207,8 @@ def parse_nvs_partition(blob: bytes) -> dict:
         cfg["hostname"] = raw_kv["hostname"]
     if "locale" in raw_kv:
         cfg["locale"] = raw_kv["locale"]
+    if "sensor" in raw_kv:
+        cfg["sensor_type"] = raw_kv["sensor"]
     if "wifi_ssid" in raw_kv:
         cfg["wifi_ssid"] = raw_kv["wifi_ssid"]
     if "wifi_pass" in raw_kv:
@@ -376,6 +380,8 @@ def collect_cli_updates(args) -> dict:
         updates["hostname"] = args.hostname
     if args.locale is not None:
         updates["locale"] = args.locale
+    if args.sensor_type is not None:
+        updates["sensor_type"] = args.sensor_type
     if args.ssid is not None:
         updates["wifi_ssid"] = args.ssid
     if args.wifi_pass is not None:
@@ -439,6 +445,11 @@ def main():
     parser.add_argument("--device-name", help="Home Assistant device name")
     parser.add_argument("--hostname", help="Wi-Fi hostname")
     parser.add_argument("--locale", choices=["de", "en"], help="Display language ('de' or 'en')")
+    parser.add_argument(
+        "--sensor-type",
+        choices=["auto", "sht4x", "dht22", "epd"],
+        help="Sensor mode ('auto', 'sht4x', 'dht22', or 'epd')",
+    )
     parser.add_argument("--ssid", help="Wi-Fi SSID")
     parser.add_argument("--wifi-pass", help="Wi-Fi password")
     parser.add_argument("--mqtt-host", help="MQTT broker hostname or IP")

@@ -3,7 +3,7 @@
 [![Built with PlatformIO](https://img.shields.io/badge/Built%20with-PlatformIO-E37B0D?style=flat&logo=platformio&logoColor=white)](https://platformio.org/)
 [![Built with Google Antigravity](https://img.shields.io/badge/Built%20with-Google%20Antigravity-c61e1e?style=flat&logo=google&logoColor=white)](https://antigravity.google)
 
-ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.66" 3-color (Black/White/Red) e-paper display** (`Pervasive Displays E2266JS0C1`, `296×152`) and an **`AM2303` / `DHT22`** temperature & humidity sensor.
+ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.66" 3-color (Black/White/Red) e-paper display** (`Pervasive Displays E2266JS0C1`, `296×152`) with automatic sensor detection for **`SHT40`/`SHT41`/`SHT45`**, **`AM2303`/`DHT22`**, or the display's built-in temperature sensor.
 
 ![ha-eink-tile e-paper dashboard](docs/display.20261112.jpg)
 
@@ -13,7 +13,7 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
   - Flicker-free fast differential B/W updates (`~1.1 s`) every minute while preserving the Red titlebar, paired with an automatic hourly full 3-color One-Time Programmable (OTP) factory-waveform refresh (`~17.4 s`).
   - Custom 2-pass waveform Look-Up Tables (LUTs) for 4-level Grayscale and Shades-of-Red anti-aliasing using pre-rasterized 2-bit `Roboto` fonts ([`include/roboto_2bpp.h`](include/roboto_2bpp.h), generated via [`scripts/gen_fonts.py`](scripts/gen_fonts.py)).
 - 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons, and custom status text pushed from Home Assistant.
-- 🌡️ **Built-in Fallback Temperature Sensor:** If no external `AM2303`/`DHT22` sensor is connected, automatically falls back to reading the e-paper panel's internal `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution), displaying `N/A` for humidity and omitting the comfort smiley.
+- 🌡️ **Multi-Sensor Auto-Detection & Fallback:** Automatically probes **`SHT40`/`SHT41`/`SHT45`** (I²C on `GPIO 21`/`22`) → **`AM2303`/`DHT22`** (`GPIO 32`) → the e-paper panel's built-in `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution, displaying `N/A` for humidity and omitting the comfort smiley). Can also be pinned manually in the Web UI or via `--sensor-type`.
 - 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
 - 🔐 **Zero Hardcoded Secrets:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and can be managed via Web UI, First-Time SoftAP, USB Serial, or `esptool.py`.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
@@ -25,11 +25,23 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
   - Connects directly via the onboard 24-pin FPC connector (`SCK=13`, `MOSI=14`, `CS=15`, `BUSY=25`, `RST=26`, `DC=27`).
 - **2.66" 3-Color BWR E-Paper Panel (`Pervasive Displays E2266JS0C1` / `SE2266JS0C1`, `152×296`)**
   - Salvaged from a second-hand supermarket electronic shelf label (*VUSION 2.6 BWR GU440, Model EDG2-0260-A*), disassembled to reuse only the bare panel.
-- **`AM2303` / `DHT22` Temperature & Humidity Sensor**
+- **Temperature & Humidity Sensor (optional — auto-detected):**
+  - **Sensirion `SHT40` / `SHT41` / `SHT45`** I²C breakout *(recommended)*
+  - **or `AM2303` / `DHT22`** 1-Wire sensor
+  - **or none** *(uses the display's built-in COG temperature sensor)*
 
-### Sensor Wiring (`AM2303` / `DHT22`)
+### Sensor Wiring
 
-> **TODO:** Add final wiring diagram / pin header photo once the replacement sensor is mounted.
+#### Option A: `SHT40` / `SHT41` / `SHT45` (I²C, Recommended)
+
+| `SHT4x` Breakout Pin | Waveshare ESP32 Board | Notes |
+| :--- | :--- | :--- |
+| `VIN` | `3V3` | `3.3 V` supply |
+| `GND` | `GND` | Ground |
+| `SDA` | `GPIO 21` | `I2C_SDA_PIN` in [`include/config.h`](include/config.h) (address `0x44` / `0x45`) |
+| `SCL` | `GPIO 22` | `I2C_SCL_PIN` in [`include/config.h`](include/config.h) |
+
+#### Option B: `AM2303` / `DHT22` (1-Wire)
 
 | `AM2303` / `DHT22` Pin | Waveshare ESP32 Board | Notes |
 | :--- | :--- | :--- |

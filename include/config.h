@@ -11,6 +11,7 @@
 #define DEFAULT_DEVICE_NAME "HA E-Ink Tile"
 #define DEFAULT_HOSTNAME    "ha-eink-tile"
 #define DEFAULT_LOCALE      "de"
+#define DEFAULT_SENSOR_TYPE "auto"
 #define DEFAULT_MQTT_PORT   1883
 
 // ============================================================================
@@ -21,12 +22,14 @@
 #define TZ_INFO             "CET-1CEST,M3.5.0,M10.5.0/3"
 
 // ============================================================================
-// AM2303 / DHT22 Sensor Configuration
+// External Climate Sensor Configuration
 // ============================================================================
 // Safe free GPIOs on Waveshare ESP32 Driver Board: GPIO 32, 33, 21, 22, 16, 17, 4
-// (Avoid 34, 35, 36, 39 as they are INPUT-ONLY on ESP32 and cannot drive AM2303/DHT22!)
+// (Avoid 34, 35, 36, 39 as they are INPUT-ONLY on ESP32!)
 // (Avoid 13, 14, 15, 25, 26, 27 which are used by the e-paper panel)
-#define DHT_PIN             32
+#define I2C_SDA_PIN         21      // SHT40 / SHT41 / SHT45 I2C SDA
+#define I2C_SCL_PIN         22      // SHT40 / SHT41 / SHT45 I2C SCL
+#define DHT_PIN             32      // AM2303 / DHT22 1-Wire data pin
 #define DHT_TYPE            DHT22   // AM2303 / AM2302 = DHT22
 
 // ============================================================================

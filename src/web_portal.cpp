@@ -332,7 +332,16 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <h2>AM2303 / DHT22 Calibration Offsets</h2>
+        <h2>Sensor &amp; Calibration</h2>
+        <div class="row">
+          <label>Climate Sensor Source</label>
+          <select id="sensor_type">
+            <option value="auto">Auto-Detect (SHT40/41/45 &rarr; AM2303/DHT22 &rarr; Built-in EPD)</option>
+            <option value="sht4x">SHT40 / SHT41 / SHT45 (I2C: GPIO 21/22)</option>
+            <option value="dht22">AM2303 / DHT22 (GPIO 32)</option>
+            <option value="epd">Built-in EPD Temperature Sensor (no humidity)</option>
+          </select>
+        </div>
         <div class="grid2">
           <div class="row">
             <label>Temperature Offset (&deg;C)</label>
@@ -356,7 +365,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 </div>
 
 <script>
-const fields = ['device_name','hostname','locale','wifi_ssid','wifi_password',
+const fields = ['device_name','hostname','locale','sensor_type','wifi_ssid','wifi_password',
                 'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct'];
 
 const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -406,11 +415,13 @@ async function loadConfig() {
 
 function updateStatus(d) {
   const s = d.status || {};
+  const src = (s.sensor_source && s.sensor_source !== 'None')
+    ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>`
+    : '';
   if (s.temp_valid && s.humid_valid) {
     document.getElementById('liveSensor').innerHTML =
-      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; ${Number(s.humidity_pct).toFixed(0)} %`;
+      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; ${Number(s.humidity_pct).toFixed(0)} %${src}`;
   } else if (s.temp_valid) {
-    const src = s.sensor_source ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>` : '';
     document.getElementById('liveSensor').innerHTML =
       `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; N/A${src}`;
   } else {

@@ -24,6 +24,7 @@ void setDefaultAppConfig() {
     safeCopyStr(gAppConfig.deviceName,   sizeof(gAppConfig.deviceName),   DEFAULT_DEVICE_NAME);
     safeCopyStr(gAppConfig.hostname,     sizeof(gAppConfig.hostname),     DEFAULT_HOSTNAME);
     safeCopyStr(gAppConfig.locale,       sizeof(gAppConfig.locale),       DEFAULT_LOCALE);
+    safeCopyStr(gAppConfig.sensorType,   sizeof(gAppConfig.sensorType),   DEFAULT_SENSOR_TYPE);
     safeCopyStr(gAppConfig.wifiSsid,     sizeof(gAppConfig.wifiSsid),     "");
     safeCopyStr(gAppConfig.wifiPassword, sizeof(gAppConfig.wifiPassword), "");
     safeCopyStr(gAppConfig.mqttHost,     sizeof(gAppConfig.mqttHost),     "");
@@ -53,6 +54,10 @@ void loadAppConfig() {
     if (sPrefs.isKey("locale")) {
         String s = sPrefs.getString("locale", DEFAULT_LOCALE);
         safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), s.c_str());
+    }
+    if (sPrefs.isKey("sensor")) {
+        String s = sPrefs.getString("sensor", DEFAULT_SENSOR_TYPE);
+        safeCopyStr(gAppConfig.sensorType, sizeof(gAppConfig.sensorType), s.c_str());
     }
     if (sPrefs.isKey("wifi_ssid")) {
         String s = sPrefs.getString("wifi_ssid", "");
@@ -88,10 +93,11 @@ void loadAppConfig() {
 
     sPrefs.end();
 
-    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%)\r\n",
+    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%)\r\n",
                   gAppConfig.deviceName,
                   gAppConfig.hostname,
                   gAppConfig.locale,
+                  gAppConfig.sensorType,
                   gAppConfig.wifiSsid,
                   gAppConfig.mqttHost,
                   (unsigned)gAppConfig.mqttPort,
@@ -108,6 +114,7 @@ void saveAppConfig() {
     sPrefs.putString("dev_name",  gAppConfig.deviceName);
     sPrefs.putString("hostname",  gAppConfig.hostname);
     sPrefs.putString("locale",    gAppConfig.locale);
+    sPrefs.putString("sensor",    gAppConfig.sensorType);
     sPrefs.putString("wifi_ssid", gAppConfig.wifiSsid);
     sPrefs.putString("wifi_pass", gAppConfig.wifiPassword);
     sPrefs.putString("mqtt_host", gAppConfig.mqttHost);
@@ -130,6 +137,7 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     obj["device_name"]      = gAppConfig.deviceName;
     obj["hostname"]         = gAppConfig.hostname;
     obj["locale"]           = gAppConfig.locale;
+    obj["sensor_type"]      = gAppConfig.sensorType;
     obj["wifi_ssid"]        = gAppConfig.wifiSsid;
     if (maskPasswords) {
         obj["wifi_password"] = (strlen(gAppConfig.wifiPassword) > 0) ? kPasswordMask : "";
@@ -173,6 +181,17 @@ bool updateAppConfigFromJson(JsonObjectConst obj, bool& outWifiChanged, bool& ou
         const char* v = obj["locale"].as<const char*>();
         if (v && (strcmp(v, "de") == 0 || strcmp(v, "en") == 0) && strcmp(v, gAppConfig.locale) != 0) {
             safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), v);
+            anyChanged = true;
+        }
+    }
+    if (!obj["sensor_type"].isNull()) {
+        const char* v = obj["sensor_type"].as<const char*>();
+        bool validSensor = v && (strcmp(v, "auto") == 0 ||
+                                 strcmp(v, "sht4x") == 0 ||
+                                 strcmp(v, "dht22") == 0 ||
+                                 strcmp(v, "epd") == 0);
+        if (validSensor && strcmp(v, gAppConfig.sensorType) != 0) {
+            safeCopyStr(gAppConfig.sensorType, sizeof(gAppConfig.sensorType), v);
             anyChanged = true;
         }
     }

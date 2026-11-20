@@ -7,24 +7,28 @@
 #include "config.h"
 #include "app_config.h"
 #include "epd_e2266js0c1.h"
+#include "sht4x_sensor.h"
 #include "ha_mqtt.h"
 #include "web_portal.h"
 #include "roboto_2bpp.h"
 
 static EpdE2266JS0C1 epd;
-static DHT dht(DHT_PIN, DHT_TYPE);
-static HaMqtt haMqtt;
-static WebPortal webPortal;
+static Sht4xSensor   sht4x;
+static DHT           dht(DHT_PIN, DHT_TYPE);
+static HaMqtt        haMqtt;
+static WebPortal     webPortal;
 
-// Active sensor source (extensible for I2C/1-Wire sensor auto-probing)
+// Active sensor source
 enum SensorSource {
     SENSOR_NONE = 0,
+    SENSOR_SHT4X,
     SENSOR_DHT22,
     SENSOR_EPD_INTERNAL
 };
 
 static const char* sensorSourceName(SensorSource src) {
     switch (src) {
+        case SENSOR_SHT4X:        return "SHT4x";
         case SENSOR_DHT22:        return "AM2303";
         case SENSOR_EPD_INTERNAL: return "EPD Temp";
         default:                  return "None";
@@ -35,6 +39,7 @@ static const char* sensorSourceName(SensorSource src) {
 static SensorSource gSensorSource      = SENSOR_NONE;
 static bool         gTempValid         = false;
 static bool         gHumidValid        = false;
+static bool         gForceSensorRead   = false;
 static float        gRawTemperatureC   = NAN;
 static float        gRawHumidityPct    = NAN;
 static float        gTemperatureC      = NAN;
@@ -637,7 +642,23 @@ static void syncLiveTelemetry() {
                                 haMqtt.isConnected());
 }
 
-static void readSensor(bool allowBlockingRetry = false) {
+static bool tryReadSht4x() {
+    float t = NAN, h = NAN;
+    if (!sht4x.read(t, h)) {
+        return false;
+    }
+    gSensorSource    = SENSOR_SHT4X;
+    gRawTemperatureC = t;
+    gRawHumidityPct  = h;
+    gTempValid       = true;
+    gHumidValid      = true;
+    applySensorCalibration();
+    Serial.printf("[SHT4x] Raw: %.2f C / %.1f %%, Calibrated: %.1f C / %.1f %%\r\n",
+                  gRawTemperatureC, gRawHumidityPct, gTemperatureC, gHumidityPct);
+    return true;
+}
+
+static bool tryReadDht22(bool allowBlockingRetry) {
     float t = dht.readTemperature();
     float h = dht.readHumidity();
 
@@ -648,34 +669,75 @@ static void readSensor(bool allowBlockingRetry = false) {
         h = dht.readHumidity();
     }
 
-    if (!isnan(t) && !isnan(h)) {
-        gSensorSource    = SENSOR_DHT22;
-        gRawTemperatureC = t;
-        gRawHumidityPct  = h;
-        gTempValid       = true;
-        gHumidValid      = true;
-        applySensorCalibration();
-        Serial.printf("[DHT22] Raw: %.1f C / %.1f %%, Calibrated: %.1f C / %.1f %%\r\n",
-                      gRawTemperatureC, gRawHumidityPct, gTemperatureC, gHumidityPct);
-    } else {
-        // Fallback to the e-paper panel's built-in COG temperature sensor (0x40 TSC)
-        float epdTemp = NAN;
-        if (!epd.isBusy() && epd.readInternalTemperatureC(epdTemp)) {
-            gSensorSource    = SENSOR_EPD_INTERNAL;
-            gRawTemperatureC = epdTemp;
-            gRawHumidityPct  = NAN;
-            gTempValid       = true;
-            gHumidValid      = false;
-            applySensorCalibration();
-            Serial.printf("[EPD-TEMP] Using fallback COG sensor: Raw %.1f C, Calibrated %.1f C (humidity N/A)\r\n",
-                          gRawTemperatureC, gTemperatureC);
-        } else if (gSensorSource != SENSOR_EPD_INTERNAL) {
-            // Only invalidate if we weren't already holding a valid EPD fallback reading while display was busy
-            gSensorSource = SENSOR_NONE;
-            gTempValid    = false;
-            gHumidValid   = false;
-            Serial.printf("[Sensor] External sensor on GPIO %d not detected and EPD busy/unavailable\r\n", DHT_PIN);
+    if (isnan(t) || isnan(h)) {
+        return false;
+    }
+
+    gSensorSource    = SENSOR_DHT22;
+    gRawTemperatureC = t;
+    gRawHumidityPct  = h;
+    gTempValid       = true;
+    gHumidValid      = true;
+    applySensorCalibration();
+    Serial.printf("[DHT22] Raw: %.1f C / %.1f %%, Calibrated: %.1f C / %.1f %%\r\n",
+                  gRawTemperatureC, gRawHumidityPct, gTemperatureC, gHumidityPct);
+    return true;
+}
+
+static bool tryReadEpdInternal() {
+    if (epd.isBusy()) {
+        // Keep previous EPD fallback reading until display finishes refreshing
+        return (gSensorSource == SENSOR_EPD_INTERNAL && gTempValid);
+    }
+    float epdTemp = NAN;
+    if (!epd.readInternalTemperatureC(epdTemp)) {
+        return false;
+    }
+    gSensorSource    = SENSOR_EPD_INTERNAL;
+    gRawTemperatureC = epdTemp;
+    gRawHumidityPct  = NAN;
+    gTempValid       = true;
+    gHumidValid      = false;
+    applySensorCalibration();
+    Serial.printf("[EPD-TEMP] COG sensor: Raw %.1f C, Calibrated %.1f C (humidity N/A)\r\n",
+                  gRawTemperatureC, gTemperatureC);
+    return true;
+}
+
+static void readSensor(bool allowBlockingRetry = false) {
+    bool ok = false;
+
+    if (strcmp(gAppConfig.sensorType, "sht4x") == 0) {
+        ok = tryReadSht4x();
+        if (!ok) {
+            Serial.printf("[SHT4x] Not detected on I2C (SDA=%d, SCL=%d)\r\n", I2C_SDA_PIN, I2C_SCL_PIN);
         }
+    } else if (strcmp(gAppConfig.sensorType, "dht22") == 0) {
+        ok = tryReadDht22(allowBlockingRetry);
+        if (!ok) {
+            Serial.printf("[DHT22] Read failed on GPIO %d\r\n", DHT_PIN);
+        }
+    } else if (strcmp(gAppConfig.sensorType, "epd") == 0) {
+        ok = tryReadEpdInternal();
+        if (!ok) {
+            Serial.println("[EPD-TEMP] Built-in COG sensor unavailable.");
+        }
+    } else {
+        // "auto": SHT40/41/45 (I2C) -> AM2303/DHT22 (GPIO 32) -> Built-in EPD COG fallback
+        ok = tryReadSht4x() || tryReadDht22(allowBlockingRetry) || tryReadEpdInternal();
+        if (!ok) {
+            Serial.println("[Sensor] Auto-detect found no responding sensor.");
+        }
+    }
+
+    if (!ok) {
+        gSensorSource    = SENSOR_NONE;
+        gRawTemperatureC = NAN;
+        gRawHumidityPct  = NAN;
+        gTemperatureC    = NAN;
+        gHumidityPct     = NAN;
+        gTempValid       = false;
+        gHumidValid      = false;
     }
 
     syncLiveTelemetry();
@@ -712,6 +774,7 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     }
     syncLiveTelemetry();
 
+    gForceSensorRead  = true;
     gForceFullRefresh = true;
     gForceRefresh     = true;
 }
@@ -762,12 +825,13 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\r\n==================================================");
-    Serial.println("HA E-Ink Tile (2.66\" BWR + AM2303 + Home Assistant)");
+    Serial.println("HA E-Ink Tile (2.66\" BWR + Home Assistant)");
     Serial.println("==================================================");
 
     loadAppConfig();
 
     epd.begin();
+    sht4x.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     dht.begin();
 
     bool startFallbackAp = setupWifiNonBlocking();
@@ -775,9 +839,13 @@ void setup() {
     haMqtt.begin(onHaRefreshRequested, onHaStatusTextReceived);
     haMqtt.loop();
 
-    // Wait 2s for AM2303/DHT22 initial stabilization after power-up
-    delay(2000);
-    readSensor(true);
+    // Only wait 2s for DHT22 power-up stabilization if DHT22 may be used
+    bool wantDht = (strcmp(gAppConfig.sensorType, "dht22") == 0) ||
+                   (strcmp(gAppConfig.sensorType, "auto") == 0 && !sht4x.probe());
+    if (wantDht) {
+        delay(2000);
+    }
+    readSensor(wantDht);
     gLastSensorReadMs = millis();
 
     // Trigger initial full 3-color dashboard render
@@ -811,8 +879,9 @@ void loop() {
                                 sensorSourceName(gSensorSource),
                                 haMqtt.isConnected());
 
-    // 3. Periodic sensor read & MQTT publish
-    if (now - gLastSensorReadMs >= SENSOR_INTERVAL_MS) {
+    // 3. Periodic (or config-triggered) sensor read & MQTT publish
+    if ((gForceSensorRead && !epd.isBusy()) || (now - gLastSensorReadMs >= SENSOR_INTERVAL_MS)) {
+        gForceSensorRead  = false;
         gLastSensorReadMs = now;
         readSensor(false);
     }
