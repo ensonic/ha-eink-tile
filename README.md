@@ -45,8 +45,8 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 
 | `AM2303` / `DHT22` Pin | Waveshare ESP32 Board | Notes |
 | :--- | :--- | :--- |
-| `VCC` (`+`) | `3V3` | `3.3 V` supply |
-| `DATA` (`OUT`) | `GPIO 32` | Configured via `DHT_PIN` in [`include/config.h`](include/config.h) *(add `4.7 kΩ–10 kΩ` pull-up to `3V3` if using a bare 4-pin sensor without breakout pull-up)* |
+| `VCC` (`+`) | `5V` (`VIN`) | `5 V` supply *(use `3V3` instead if using a 3-pin breakout board that has an onboard pull-up to `VCC`)* |
+| `DATA` (`OUT`) | `GPIO 32` | Configured via `DHT_PIN` in [`include/config.h`](include/config.h); uses the ESP32 internal `3.3 V` pull-up (no external pull-up required on short wires) |
 | `GND` (`-`) | `GND` | Ground |
 
 *(Avoid ESP32 input-only pins `34, 35, 36, 39` and e-paper SPI/control pins `13, 14, 15, 25, 26, 27`.)*
