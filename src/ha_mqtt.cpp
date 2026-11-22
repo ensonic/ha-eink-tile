@@ -189,6 +189,81 @@ void HaMqtt::publishDiscovery() {
         String topic = "homeassistant/text/" + _deviceId + "/text/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
     }
+
+    // 6. Configurable Physical Pushbuttons (both MQTT event entities + device_automation triggers)
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        String numStr    = String(i + 1);
+        String btnTopic  = _baseTopic + "/btn/" + numStr + "/event";
+        String evTopic   = "homeassistant/event/" + _deviceId + "/button_" + numStr + "/config";
+        String daShort   = "homeassistant/device_automation/" + _deviceId + "/button_" + numStr + "_short_press/config";
+        String daLong    = "homeassistant/device_automation/" + _deviceId + "/button_" + numStr + "_long_press/config";
+
+        if (gAppConfig.buttonGpio[i] >= 0) {
+            const char* btnName = (strlen(gAppConfig.buttonName[i]) > 0)
+                                      ? gAppConfig.buttonName[i]
+                                      : "Button";
+
+            // 6a. MQTT Event entity (appears on the HA Device Page with live state & history)
+            {
+                payload = "";
+                JsonDocument doc;
+                doc["name"]               = btnName;
+                doc["unique_id"]          = _deviceId + "_button_" + numStr;
+                doc["state_topic"]        = btnTopic;
+                doc["availability_topic"] = _availTopic;
+                doc["device_class"]       = "button";
+                JsonArray types = doc["event_types"].to<JsonArray>();
+                types.add("short_press");
+                types.add("long_press");
+                addDeviceBlock(doc, _deviceId);
+                serializeJson(doc, payload);
+                _mqtt.publish(evTopic.c_str(), payload.c_str(), true);
+            }
+
+            // 6b. MQTT Device Automation triggers (native HA Automation UI dropdowns)
+            const char* triggerTypes[2]    = { "button_short_press", "button_long_press" };
+            const char* triggerPayloads[2] = { "short_press",        "long_press" };
+            const String* triggerTopics[2] = { &daShort,             &daLong };
+            for (int t = 0; t < 2; t++) {
+                payload = "";
+                JsonDocument doc;
+                doc["automation_type"] = "trigger";
+                doc["type"]            = triggerTypes[t];
+                doc["subtype"]         = String("button_") + numStr;
+                doc["topic"]           = btnTopic;
+                doc["value_template"]  = "{{ value_json.event_type }}";
+                doc["payload"]         = triggerPayloads[t];
+                addDeviceBlock(doc, _deviceId);
+                serializeJson(doc, payload);
+                _mqtt.publish(triggerTopics[t]->c_str(), payload.c_str(), true);
+            }
+        } else {
+            // Button disabled: clear retained discovery payloads so HA removes stale entities/triggers
+            _mqtt.publish(evTopic.c_str(), "", true);
+            _mqtt.publish(daShort.c_str(), "", true);
+            _mqtt.publish(daLong.c_str(),  "", true);
+        }
+    }
+}
+
+void HaMqtt::refreshDiscovery() {
+    if (isConnected()) {
+        publishDiscovery();
+    }
+}
+
+void HaMqtt::publishButtonEvent(uint8_t buttonIndex, const char* eventType) {
+    if (buttonIndex >= MAX_BUTTONS || !eventType || !isConnected()) return;
+
+    String topic = _baseTopic + "/btn/" + String(buttonIndex + 1) + "/event";
+    JsonDocument doc;
+    doc["event_type"] = eventType;
+    String payload;
+    serializeJson(doc, payload);
+
+    // IMPORTANT: retain = false so HA restarts / reconnects never falsely trigger button actions
+    _mqtt.publish(topic.c_str(), payload.c_str(), false);
+    Serial.printf("[MQTT] Published button event to %s: %s\r\n", topic.c_str(), payload.c_str());
 }
 
 void HaMqtt::publishState(float temperatureC, bool tempValid, float humidityPct, bool humidValid) {

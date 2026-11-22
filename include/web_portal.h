@@ -31,6 +31,8 @@ public:
                            const char* sensorSource,
                            bool mqttConnected);
 
+    void recordButtonEvent(const char* buttonName, const char* eventType);
+
 private:
     WebServer _server;
     DNSServer _dnsServer;
@@ -44,6 +46,7 @@ private:
     bool _liveHumidValid;
     String _liveSensorSource;
     bool _liveMqttConnected;
+    String _lastButtonEvent;
 
     ConfigUpdatedCallback _onConfigUpdated;
     ActionCallback _onRefreshRequested;

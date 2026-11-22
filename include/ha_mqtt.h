@@ -17,6 +17,8 @@ public:
 
     bool isConnected();
     void publishState(float temperatureC, bool tempValid, float humidityPct, bool humidValid);
+    void publishButtonEvent(uint8_t buttonIndex, const char* eventType);
+    void refreshDiscovery();
 
 private:
     WiFiClient _wifiClient;

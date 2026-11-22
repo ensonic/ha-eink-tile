@@ -14,7 +14,8 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
   - Custom 2-pass waveform Look-Up Tables (LUTs) for 4-level Grayscale and Shades-of-Red anti-aliasing using pre-rasterized 2-bit `Roboto` fonts ([`include/roboto_2bpp.h`](include/roboto_2bpp.h), generated via [`scripts/gen_fonts.py`](scripts/gen_fonts.py)).
 - 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons, and custom status text pushed from Home Assistant.
 - 🌡️ **Multi-Sensor Auto-Detection & Fallback:** Automatically probes **`SHT40`/`SHT41`/`SHT45`** (I²C on `GPIO 21`/`22`) → **`AM2303`/`DHT22`** (`GPIO 32`) → the e-paper panel's built-in `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution, displaying `N/A` for humidity and omitting the comfort smiley). Can also be pinned manually in the Web UI or via `--sensor-type`.
-- 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
+- 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, configurable Pushbuttons (`event` entities + `device_automation` short/long-press triggers), and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
+- 🔘 **Up to 4 Optional Pushbuttons:** Configurable via Web UI or CLI (`Unused` or safe `INPUT_PULLUP` GPIOs `4, 16, 17, 18, 19, 23, 33` with duplicate-pin protection), supporting debounced `short_press` and `long_press` (`≥ 600 ms`) MQTT events for toggling lights or running automations.
 - 🔐 **Zero Hardcoded Secrets:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and can be managed via Web UI, First-Time SoftAP, USB Serial, or `esptool.py`.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
 
@@ -50,6 +51,13 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 | `GND` (`-`) | `GND` | Ground |
 
 *(Avoid ESP32 input-only pins `34, 35, 36, 39` and e-paper SPI/control pins `13, 14, 15, 25, 26, 27`.)*
+
+### Optional Pushbuttons (Up to 4)
+
+Wire each momentary pushbutton between one of the safe `INPUT_PULLUP`-capable GPIOs (**`4, 16, 17, 18, 19, 23, 33`**) and **`GND`** (no external pull-up resistors needed). Enable and name each button in the Web UI (`Pushbuttons` card) or via `--btn1-gpio`..`--btn4-gpio` in [`scripts/configure.py`](scripts/configure.py).
+
+- Each enabled button publishes non-retained `{"event_type":"short_press"}` or `{"event_type":"long_press"}` (`≥ 600 ms`) events to `<device_id>/btn/<1..4>/event`.
+- Home Assistant automatically discovers both an **`event`** entity (visible on the Device Page) and native **`device_automation`** triggers (*short pressed* / *long pressed*). Setting a button back to `Unused` clears its discovery topics automatically.
 
 ## Building & Flashing
 

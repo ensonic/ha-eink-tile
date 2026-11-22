@@ -355,6 +355,44 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         </div>
       </div>
 
+      <div class="card">
+        <h2>Pushbuttons (Home Assistant MQTT)</h2>
+        <div class="grid2">
+          <div class="row">
+            <label>Button 1 GPIO (Active-Low to GND)</label>
+            <select id="btn1_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+          </div>
+          <div class="row">
+            <label>Button 1 Name</label>
+            <input type="text" id="btn1_name" maxlength="23" placeholder="Button 1">
+          </div>
+          <div class="row">
+            <label>Button 2 GPIO</label>
+            <select id="btn2_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+          </div>
+          <div class="row">
+            <label>Button 2 Name</label>
+            <input type="text" id="btn2_name" maxlength="23" placeholder="Button 2">
+          </div>
+          <div class="row">
+            <label>Button 3 GPIO</label>
+            <select id="btn3_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+          </div>
+          <div class="row">
+            <label>Button 3 Name</label>
+            <input type="text" id="btn3_name" maxlength="23" placeholder="Button 3">
+          </div>
+          <div class="row">
+            <label>Button 4 GPIO</label>
+            <select id="btn4_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+          </div>
+          <div class="row">
+            <label>Button 4 Name</label>
+            <input type="text" id="btn4_name" maxlength="23" placeholder="Button 4">
+          </div>
+        </div>
+      </div>
+
       <div class="btns">
         <button type="button" onclick="saveConfig()">Save Configuration</button>
         <button type="button" class="sec" onclick="triggerRefresh()">Full E-Paper Refresh</button>
@@ -366,8 +404,35 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 </div>
 
 <script>
+const BTN_PIN_OPTS = [
+  [-1, 'Unused'], [4, 'GPIO 4'], [16, 'GPIO 16'], [17, 'GPIO 17'],
+  [18, 'GPIO 18'], [19, 'GPIO 19'], [23, 'GPIO 23'], [33, 'GPIO 33']
+];
+const BTN_GPIO_IDS = ['btn1_gpio','btn2_gpio','btn3_gpio','btn4_gpio'];
 const fields = ['device_name','hostname','locale','sensor_type','wifi_ssid','wifi_password',
-                'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct'];
+                'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct',
+                'btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
+
+BTN_GPIO_IDS.forEach(id => {
+  const sel = document.getElementById(id);
+  BTN_PIN_OPTS.forEach(([val, lbl]) => {
+    const o = document.createElement('option');
+    o.value = String(val);
+    o.textContent = lbl;
+    sel.appendChild(o);
+  });
+});
+
+function syncButtonPinOptions() {
+  const chosen = BTN_GPIO_IDS.map(id => document.getElementById(id).value);
+  BTN_GPIO_IDS.forEach((id, idx) => {
+    const sel = document.getElementById(id);
+    Array.from(sel.options).forEach(o => {
+      if (o.value === '-1') { o.disabled = false; return; }
+      o.disabled = chosen.some((v, j) => j !== idx && v === o.value);
+    });
+  });
+}
 
 const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG  = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
@@ -408,8 +473,9 @@ async function loadConfig() {
     const d = await r.json();
     fields.forEach(k => {
       const el = document.getElementById(k);
-      if (el && d.config[k] !== undefined) el.value = d.config[k];
+      if (el && d.config[k] !== undefined) el.value = String(d.config[k]);
     });
+    syncButtonPinOptions();
     updateStatus(d);
   } catch (e) {}
 }
@@ -436,7 +502,8 @@ function updateStatus(d) {
   const mq = s.mqtt_connected
     ? `<b>Home Assistant MQTT:</b> OK`
     : `<span class="badge-err"><b>MQTT:</b> Disconnected</span>`;
-  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}`;
+  const bt = s.last_button ? `<br><b>Last Button:</b> ${s.last_button}` : '';
+  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}${bt}`;
 }
 
 async function saveConfig() {
@@ -444,7 +511,7 @@ async function saveConfig() {
   fields.forEach(k => {
     const el = document.getElementById(k);
     if (!el) return;
-    payload[k] = (el.type === 'number') ? Number(el.value) : el.value;
+    payload[k] = (el.type === 'number' || BTN_GPIO_IDS.includes(k)) ? Number(el.value) : el.value;
   });
   document.getElementById('msg').textContent = 'Saving to NVS...';
   try {
@@ -454,8 +521,8 @@ async function saveConfig() {
       body: JSON.stringify(payload)
     });
     const d = await r.json();
-    document.getElementById('msg').textContent = d.message || 'Saved!';
-    setTimeout(loadConfig, 800);
+    document.getElementById('msg').textContent = r.ok ? (d.message || 'Saved!') : (d.error || 'Error saving config');
+    if (r.ok) setTimeout(loadConfig, 800);
   } catch (e) {
     document.getElementById('msg').textContent = 'Connection changed or saving completed.';
   }
@@ -600,6 +667,11 @@ void WebPortal::updateLiveMetrics(float tempC,
     _liveMqttConnected = mqttConnected;
 }
 
+void WebPortal::recordButtonEvent(const char* buttonName, const char* eventType) {
+    if (!buttonName || !eventType) return;
+    _lastButtonEvent = String(buttonName) + ": " + eventType;
+}
+
 void WebPortal::handleRoot() {
     _server.send_P(200, "text/html", kPortalHtml);
 }
@@ -629,6 +701,9 @@ void WebPortal::handleGetConfig() {
     st["sensor_source"]  = _liveSensorSource;
     st["temperature_c"]  = _liveTempC;
     st["humidity_pct"]   = _liveHumidPct;
+    if (_lastButtonEvent.length() > 0) {
+        st["last_button"] = _lastButtonEvent;
+    }
 
     String out;
     serializeJson(doc, out);
@@ -649,7 +724,17 @@ void WebPortal::handlePostConfig() {
     }
 
     bool wifiChanged = false, mqttChanged = false;
-    updateAppConfigFromJson(inDoc.as<JsonObjectConst>(), wifiChanged, mqttChanged);
+    String valErr;
+    updateAppConfigFromJson(inDoc.as<JsonObjectConst>(), wifiChanged, mqttChanged, &valErr);
+    if (valErr.length() > 0) {
+        JsonDocument errDoc;
+        errDoc["ok"]    = false;
+        errDoc["error"] = valErr;
+        String errOut;
+        serializeJson(errDoc, errOut);
+        _server.send(400, "application/json", errOut);
+        return;
+    }
     saveAppConfig();
 
     JsonDocument outDoc;

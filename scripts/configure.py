@@ -44,6 +44,8 @@ TYPE_U32 = 0x04
 TYPE_I32 = 0x14
 TYPE_SZ = 0x21
 
+ALLOWED_BUTTON_GPIOS = (-1, 4, 16, 17, 18, 19, 23, 33)
+
 DEFAULT_CONFIG = {
     "device_name": "HA E-Ink Tile",
     "hostname": "ha-eink-tile",
@@ -57,7 +59,29 @@ DEFAULT_CONFIG = {
     "mqtt_password": "",
     "temp_offset_c": 0.0,
     "humid_offset_pct": 0.0,
+    "btn1_gpio": -1,
+    "btn1_name": "Button 1",
+    "btn2_gpio": -1,
+    "btn2_name": "Button 2",
+    "btn3_gpio": -1,
+    "btn3_name": "Button 3",
+    "btn4_gpio": -1,
+    "btn4_name": "Button 4",
 }
+
+
+def validate_button_gpios(cfg: dict):
+    seen = {}
+    for i in range(1, 5):
+        pin = int(cfg.get(f"btn{i}_gpio", -1))
+        if pin not in ALLOWED_BUTTON_GPIOS:
+            raise ValueError(
+                f"Invalid GPIO {pin} for Button {i} (allowed: {', '.join(map(str, ALLOWED_BUTTON_GPIOS))})"
+            )
+        if pin >= 0:
+            if pin in seen:
+                raise ValueError(f"Duplicate GPIO {pin} assigned to Button {seen[pin]} and Button {i}")
+            seen[pin] = i
 
 
 def nvs_crc32(data: bytes) -> int:
@@ -120,8 +144,12 @@ def build_nvs_partition(cfg: dict) -> bytes:
     add_u16("mqtt_port", int(cfg.get("mqtt_port", 1883)))
     add_sz("mqtt_user", str(cfg.get("mqtt_user", "")))
     add_sz("mqtt_pass", str(cfg.get("mqtt_password", "")))
+    validate_button_gpios(cfg)
     add_i16("temp_c100", round(float(cfg.get("temp_offset_c", 0.0)) * 100.0))
     add_i16("hum_p100", round(float(cfg.get("humid_offset_pct", 0.0)) * 100.0))
+    for i in range(1, 5):
+        add_i16(f"btn{i}_pin", int(cfg.get(f"btn{i}_gpio", -1)))
+        add_sz(f"btn{i}_name", str(cfg.get(f"btn{i}_name", f"Button {i}")))
 
     if len(entries) > 126:
         raise ValueError(f"Too many NVS entries for a single page ({len(entries)} > 126)")
@@ -225,6 +253,11 @@ def parse_nvs_partition(blob: bytes) -> dict:
         cfg["temp_offset_c"] = round(int(raw_kv["temp_c100"]) / 100.0, 2)
     if "hum_p100" in raw_kv:
         cfg["humid_offset_pct"] = round(int(raw_kv["hum_p100"]) / 100.0, 2)
+    for i in range(1, 5):
+        if f"btn{i}_pin" in raw_kv:
+            cfg[f"btn{i}_gpio"] = int(raw_kv[f"btn{i}_pin"])
+        if f"btn{i}_name" in raw_kv and raw_kv[f"btn{i}_name"]:
+            cfg[f"btn{i}_name"] = raw_kv[f"btn{i}_name"]
 
     return cfg
 
@@ -398,6 +431,13 @@ def collect_cli_updates(args) -> dict:
         updates["temp_offset_c"] = args.temp_offset
     if args.humid_offset is not None:
         updates["humid_offset_pct"] = args.humid_offset
+    for i in range(1, 5):
+        g = getattr(args, f"btn{i}_gpio")
+        n = getattr(args, f"btn{i}_name")
+        if g is not None:
+            updates[f"btn{i}_gpio"] = g
+        if n is not None:
+            updates[f"btn{i}_name"] = n
     return updates
 
 
@@ -458,6 +498,14 @@ def main():
     parser.add_argument("--mqtt-pass", help="MQTT password")
     parser.add_argument("--temp-offset", type=float, help="Temperature offset in °C (e.g. -0.5)")
     parser.add_argument("--humid-offset", type=float, help="Humidity offset in %% (e.g. 15.0)")
+    for i in range(1, 5):
+        parser.add_argument(
+            f"--btn{i}-gpio",
+            type=int,
+            choices=list(ALLOWED_BUTTON_GPIOS),
+            help=f"Button {i} GPIO (-1 = unused, allowed: 4, 16, 17, 18, 19, 23, 33)",
+        )
+        parser.add_argument(f"--btn{i}-name", help=f"Button {i} Home Assistant display name")
 
     args = parser.parse_args()
     port = detect_serial_port(args.port)

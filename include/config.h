@@ -33,6 +33,16 @@
 #define DHT_TYPE            DHT22   // AM2303 / AM2302 = DHT22
 
 // ============================================================================
+// Optional Pushbuttons (Active-Low to GND using Internal INPUT_PULLUP)
+// ============================================================================
+// Safe, non-strapping, INPUT_PULLUP-capable GPIOs exposed on the Waveshare
+// E-Paper ESP32 Driver Board 40-pin header: 4, 16, 17, 18, 19, 23, 33
+// (GPIO 34, 35, 36, 39 are input-only with NO internal pull-up resistors.)
+#define MAX_BUTTONS             4
+#define BUTTON_DEBOUNCE_MS      35UL
+#define BUTTON_LONG_PRESS_MS    600UL
+
+// ============================================================================
 // Update Intervals & Thresholds
 // ============================================================================
 // How often to read the AM2303 sensor and publish to MQTT (ms)

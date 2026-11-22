@@ -2,6 +2,10 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include "config.h"
+
+// Safe INPUT_PULLUP-capable GPIOs exposed on the Waveshare ESP32 header
+static const int8_t kAllowedButtonPins[] = { 4, 16, 17, 18, 19, 23, 33 };
 
 // Persistent runtime configuration stored in ESP32 NVS namespace "eink_tile" (at flash 0x9000)
 struct AppConfig {
@@ -17,9 +21,14 @@ struct AppConfig {
     char     mqttPassword[64];
     float    tempOffsetC;
     float    humidOffsetPct;
+    int8_t   buttonGpio[MAX_BUTTONS];      // -1 = Unused, or one of kAllowedButtonPins
+    char     buttonName[MAX_BUTTONS][24];  // Friendly HA name (default "Button 1".."Button 4")
 };
 
 extern AppConfig gAppConfig;
+
+// Returns true if pin == -1 (unused) or in kAllowedButtonPins
+bool isAllowedButtonGpio(int pin);
 
 // Initialize defaults and load saved values from NVS namespace "eink_tile"
 void loadAppConfig();
@@ -37,8 +46,11 @@ bool hasConfiguredWifi();
 void serializeAppConfigJson(JsonObject obj, bool maskPasswords = true);
 
 // Apply partial or full JSON updates to gAppConfig.
-// Returns true if Wi-Fi or MQTT connection parameters changed.
-bool updateAppConfigFromJson(JsonObjectConst obj, bool& outWifiChanged, bool& outMqttChanged);
+// If validation fails (e.g. duplicate or disallowed button GPIO), sets *outError and returns false without mutating config.
+bool updateAppConfigFromJson(JsonObjectConst obj,
+                             bool& outWifiChanged,
+                             bool& outMqttChanged,
+                             String* outError = nullptr);
 
 // Poll Serial for single-line "GET_CONFIG" or "CONFIG {...}" provisioning commands.
 // Invokes onConfigUpdated(wifiChanged, mqttChanged) when updated via Serial.

@@ -8,12 +8,14 @@
 #include "app_config.h"
 #include "epd_e2266js0c1.h"
 #include "sht4x_sensor.h"
+#include "button_manager.h"
 #include "ha_mqtt.h"
 #include "web_portal.h"
 #include "roboto_2bpp.h"
 
 static EpdE2266JS0C1 epd;
 static Sht4xSensor   sht4x;
+static ButtonManager buttons;
 static DHT           dht(DHT_PIN, DHT_TYPE);
 static HaMqtt        haMqtt;
 static WebPortal     webPortal;
@@ -755,9 +757,23 @@ static void onHaStatusTextReceived(const String& text) {
     gForceRefresh     = true;
 }
 
+static void onButtonEvent(uint8_t buttonIndex, ButtonEventType eventType) {
+    if (buttonIndex >= MAX_BUTTONS) return;
+    const char* evtStr  = ButtonManager::eventName(eventType);
+    const char* btnName = gAppConfig.buttonName[buttonIndex];
+    Serial.printf("[BTN] Button %u ('%s', GPIO %d): %s\r\n",
+                  (unsigned)(buttonIndex + 1),
+                  btnName,
+                  (int)gAppConfig.buttonGpio[buttonIndex],
+                  evtStr);
+    haMqtt.publishButtonEvent(buttonIndex, evtStr);
+    webPortal.recordButtonEvent(btnName, evtStr);
+}
+
 static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     Serial.println("[CFG] Applying updated runtime configuration...");
     applySensorCalibration();
+    buttons.configure(gAppConfig.buttonGpio);
 
     WiFi.setHostname(gAppConfig.hostname);
 
@@ -833,6 +849,8 @@ void setup() {
     epd.begin();
     sht4x.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     dht.begin();
+    buttons.begin(onButtonEvent);
+    buttons.configure(gAppConfig.buttonGpio);
 
     bool startFallbackAp = setupWifiNonBlocking();
     webPortal.begin(onConfigUpdated, onHaRefreshRequested, startFallbackAp);
@@ -855,8 +873,9 @@ void setup() {
 void loop() {
     uint32_t now = millis();
 
-    // 1. Drive non-blocking e-paper state machine, Web Portal & Serial CLI
+    // 1. Drive non-blocking e-paper state machine, buttons, Web Portal & Serial CLI
     epd.loop();
+    buttons.loop();
     webPortal.loop();
     pollSerialConfigCommands(onConfigUpdated);
 
@@ -931,5 +950,5 @@ void loop() {
         }
     }
 
-    delay(10);
+    delay(2);
 }

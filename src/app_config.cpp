@@ -19,6 +19,18 @@ static void safeCopyStr(char* dst, size_t dstSize, const char* src) {
     dst[dstSize - 1] = '\0';
 }
 
+bool isAllowedButtonGpio(int pin) {
+    if (pin == -1) return true;
+    for (size_t i = 0; i < sizeof(kAllowedButtonPins) / sizeof(kAllowedButtonPins[0]); i++) {
+        if (kAllowedButtonPins[i] == pin) return true;
+    }
+    return false;
+}
+
+static void defaultButtonName(int idx, char* dst, size_t dstSize) {
+    snprintf(dst, dstSize, "Button %d", idx + 1);
+}
+
 void setDefaultAppConfig() {
     memset(&gAppConfig, 0, sizeof(gAppConfig));
     safeCopyStr(gAppConfig.deviceName,   sizeof(gAppConfig.deviceName),   DEFAULT_DEVICE_NAME);
@@ -33,6 +45,10 @@ void setDefaultAppConfig() {
     safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), "");
     gAppConfig.tempOffsetC    = 0.0f;
     gAppConfig.humidOffsetPct = 0.0f;
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        gAppConfig.buttonGpio[i] = -1;
+        defaultButtonName(i, gAppConfig.buttonName[i], sizeof(gAppConfig.buttonName[i]));
+    }
 }
 
 void loadAppConfig() {
@@ -90,10 +106,32 @@ void loadAppConfig() {
         int16_t p100 = sPrefs.getShort("hum_p100", 0);
         gAppConfig.humidOffsetPct = (float)p100 / 100.0f;
     }
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        char pinKey[12], nameKey[12];
+        snprintf(pinKey,  sizeof(pinKey),  "btn%d_pin",  i + 1);
+        snprintf(nameKey, sizeof(nameKey), "btn%d_name", i + 1);
+        if (sPrefs.isKey(pinKey)) {
+            int pin = (int)sPrefs.getShort(pinKey, -1);
+            bool dup = false;
+            if (pin >= 0) {
+                for (int j = 0; j < i; j++) {
+                    if (gAppConfig.buttonGpio[j] == pin) dup = true;
+                }
+            }
+            gAppConfig.buttonGpio[i] = (isAllowedButtonGpio(pin) && !dup) ? (int8_t)pin : -1;
+        }
+        if (sPrefs.isKey(nameKey)) {
+            String s = sPrefs.getString(nameKey, "");
+            s.trim();
+            if (s.length() > 0) {
+                safeCopyStr(gAppConfig.buttonName[i], sizeof(gAppConfig.buttonName[i]), s.c_str());
+            }
+        }
+    }
 
     sPrefs.end();
 
-    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%)\r\n",
+    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%), btns=(%d,%d,%d,%d)\r\n",
                   gAppConfig.deviceName,
                   gAppConfig.hostname,
                   gAppConfig.locale,
@@ -102,7 +140,11 @@ void loadAppConfig() {
                   gAppConfig.mqttHost,
                   (unsigned)gAppConfig.mqttPort,
                   gAppConfig.tempOffsetC,
-                  gAppConfig.humidOffsetPct);
+                  gAppConfig.humidOffsetPct,
+                  (int)gAppConfig.buttonGpio[0],
+                  (int)gAppConfig.buttonGpio[1],
+                  (int)gAppConfig.buttonGpio[2],
+                  (int)gAppConfig.buttonGpio[3]);
 }
 
 void saveAppConfig() {
@@ -123,6 +165,13 @@ void saveAppConfig() {
     sPrefs.putString("mqtt_pass", gAppConfig.mqttPassword);
     sPrefs.putShort("temp_c100",  (int16_t)lroundf(gAppConfig.tempOffsetC * 100.0f));
     sPrefs.putShort("hum_p100",   (int16_t)lroundf(gAppConfig.humidOffsetPct * 100.0f));
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        char pinKey[12], nameKey[12];
+        snprintf(pinKey,  sizeof(pinKey),  "btn%d_pin",  i + 1);
+        snprintf(nameKey, sizeof(nameKey), "btn%d_name", i + 1);
+        sPrefs.putShort(pinKey, (int16_t)gAppConfig.buttonGpio[i]);
+        sPrefs.putString(nameKey, gAppConfig.buttonName[i]);
+    }
 
     sPrefs.end();
     Serial.println("[CFG] Saved configuration to NVS ('eink_tile').");
@@ -154,12 +203,53 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     }
     obj["temp_offset_c"]    = serialized(String(gAppConfig.tempOffsetC, 2));
     obj["humid_offset_pct"] = serialized(String(gAppConfig.humidOffsetPct, 2));
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        char gpioKey[12], nameKey[12];
+        snprintf(gpioKey, sizeof(gpioKey), "btn%d_gpio", i + 1);
+        snprintf(nameKey, sizeof(nameKey), "btn%d_name", i + 1);
+        obj[gpioKey] = gAppConfig.buttonGpio[i];
+        obj[nameKey] = gAppConfig.buttonName[i];
+    }
 }
 
-bool updateAppConfigFromJson(JsonObjectConst obj, bool& outWifiChanged, bool& outMqttChanged) {
+bool updateAppConfigFromJson(JsonObjectConst obj,
+                             bool& outWifiChanged,
+                             bool& outMqttChanged,
+                             String* outError) {
     outWifiChanged = false;
     outMqttChanged = false;
     bool anyChanged = false;
+    if (outError) *outError = "";
+
+    // Validate button GPIOs first (allowlist + no duplicates) before mutating any state
+    int8_t proposedPins[MAX_BUTTONS];
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        proposedPins[i] = gAppConfig.buttonGpio[i];
+        char gpioKey[12];
+        snprintf(gpioKey, sizeof(gpioKey), "btn%d_gpio", i + 1);
+        if (!obj[gpioKey].isNull()) {
+            int pin = obj[gpioKey].as<int>();
+            if (!isAllowedButtonGpio(pin)) {
+                if (outError) {
+                    *outError = String("Invalid GPIO ") + pin + " for Button " + (i + 1);
+                }
+                return false;
+            }
+            proposedPins[i] = (int8_t)pin;
+        }
+    }
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        if (proposedPins[i] < 0) continue;
+        for (int j = i + 1; j < MAX_BUTTONS; j++) {
+            if (proposedPins[i] == proposedPins[j]) {
+                if (outError) {
+                    *outError = String("Duplicate GPIO ") + proposedPins[i] +
+                                " assigned to Button " + (i + 1) + " and Button " + (j + 1);
+                }
+                return false;
+            }
+        }
+    }
 
     if (!obj["device_name"].isNull()) {
         const char* v = obj["device_name"].as<const char*>();
@@ -258,6 +348,31 @@ bool updateAppConfigFromJson(JsonObjectConst obj, bool& outWifiChanged, bool& ou
         }
     }
 
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        if (proposedPins[i] != gAppConfig.buttonGpio[i]) {
+            gAppConfig.buttonGpio[i] = proposedPins[i];
+            outMqttChanged = true;
+            anyChanged = true;
+        }
+        char nameKey[12];
+        snprintf(nameKey, sizeof(nameKey), "btn%d_name", i + 1);
+        if (!obj[nameKey].isNull()) {
+            String s = obj[nameKey].as<String>();
+            s.trim();
+            char buf[24];
+            if (s.length() == 0) {
+                defaultButtonName(i, buf, sizeof(buf));
+            } else {
+                safeCopyStr(buf, sizeof(buf), s.c_str());
+            }
+            if (strcmp(buf, gAppConfig.buttonName[i]) != 0) {
+                safeCopyStr(gAppConfig.buttonName[i], sizeof(gAppConfig.buttonName[i]), buf);
+                outMqttChanged = true;
+                anyChanged = true;
+            }
+        }
+    }
+
     return anyChanged;
 }
 
@@ -284,20 +399,25 @@ void pollSerialConfigCommands(ConfigUpdatedCallback onUpdated) {
                     Serial.printf("[CFG-ERR] Invalid JSON: %s\r\n", err.c_str());
                 } else {
                     bool wifiChanged = false, mqttChanged = false;
-                    updateAppConfigFromJson(doc.as<JsonObjectConst>(), wifiChanged, mqttChanged);
-                    saveAppConfig();
-                    Serial.println("[CFG-OK] Saved configuration to NVS.");
-                    if (onUpdated) {
-                        onUpdated(wifiChanged, mqttChanged);
+                    String valErr;
+                    updateAppConfigFromJson(doc.as<JsonObjectConst>(), wifiChanged, mqttChanged, &valErr);
+                    if (valErr.length() > 0) {
+                        Serial.printf("[CFG-ERR] %s\r\n", valErr.c_str());
+                    } else {
+                        saveAppConfig();
+                        Serial.println("[CFG-OK] Saved configuration to NVS.");
+                        if (onUpdated) {
+                            onUpdated(wifiChanged, mqttChanged);
+                        }
+                        JsonDocument outDoc;
+                        JsonObject obj = outDoc.to<JsonObject>();
+                        serializeAppConfigJson(obj, true);
+                        obj["wifi_connected"] = (WiFi.status() == WL_CONNECTED);
+                        obj["wifi_ip"]        = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
+                        String out;
+                        serializeJson(outDoc, out);
+                        Serial.printf("[CFG-JSON] %s\r\n", out.c_str());
                     }
-                    JsonDocument outDoc;
-                    JsonObject obj = outDoc.to<JsonObject>();
-                    serializeAppConfigJson(obj, true);
-                    obj["wifi_connected"] = (WiFi.status() == WL_CONNECTED);
-                    obj["wifi_ip"]        = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
-                    String out;
-                    serializeJson(outDoc, out);
-                    Serial.printf("[CFG-JSON] %s\r\n", out.c_str());
                 }
             }
             sSerialLine = "";
