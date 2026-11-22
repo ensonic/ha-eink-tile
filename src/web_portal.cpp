@@ -108,22 +108,22 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   }
   .badge-err { color: var(--red); font-weight: 700; }
 
-  .win-body { padding: 16px; }
+  .win-body { padding: 14px; }
   .card {
     background: var(--surface);
     border: 1px solid var(--gray-lt);
-    padding: 14px;
-    margin-bottom: 14px;
+    padding: 11px 14px;
+    margin-bottom: 11px;
   }
   .card h2 {
     font-size: 0.8rem;
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.07em;
-    margin: 0 0 12px 0;
+    margin: 0 0 9px 0;
     color: var(--black);
     border-bottom: 1.5px solid var(--black);
-    padding-bottom: 5px;
+    padding-bottom: 4px;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -135,21 +135,22 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     height: 8px;
     background: var(--red);
   }
-  .row { display: flex; flex-direction: column; margin-bottom: 10px; }
+  .row { display: flex; flex-direction: column; margin-bottom: 8px; }
   .row:last-child { margin-bottom: 0; }
+  .grid2 .row { margin-bottom: 0; }
   .row label {
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 600;
     color: var(--gray-dk);
-    margin-bottom: 4px;
+    margin-bottom: 3px;
   }
   input, select {
     background: var(--paper);
     color: var(--black);
     border: 1.5px solid var(--gray-md);
     border-radius: 2px;
-    padding: 8px 10px;
-    font-size: 0.92rem;
+    padding: 6px 9px;
+    font-size: 0.9rem;
     font-family: inherit;
   }
   input:focus, select:focus {
@@ -173,7 +174,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     justify-content: center;
   }
   button.eye-btn:hover { color: var(--red); background: var(--red-lt); }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 8px; }
   .grid2:last-child { margin-bottom: 0; }
   @media (max-width: 540px) {
     .grid2, .telemetry { grid-template-columns: 1fr; }
