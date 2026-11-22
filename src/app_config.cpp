@@ -36,6 +36,7 @@ void setDefaultAppConfig() {
     safeCopyStr(gAppConfig.deviceName,   sizeof(gAppConfig.deviceName),   DEFAULT_DEVICE_NAME);
     safeCopyStr(gAppConfig.hostname,     sizeof(gAppConfig.hostname),     DEFAULT_HOSTNAME);
     safeCopyStr(gAppConfig.locale,       sizeof(gAppConfig.locale),       DEFAULT_LOCALE);
+    gAppConfig.flipDisplay = false;
     safeCopyStr(gAppConfig.sensorType,   sizeof(gAppConfig.sensorType),   DEFAULT_SENSOR_TYPE);
     safeCopyStr(gAppConfig.wifiSsid,     sizeof(gAppConfig.wifiSsid),     "");
     safeCopyStr(gAppConfig.wifiPassword, sizeof(gAppConfig.wifiPassword), "");
@@ -70,6 +71,9 @@ void loadAppConfig() {
     if (sPrefs.isKey("locale")) {
         String s = sPrefs.getString("locale", DEFAULT_LOCALE);
         safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), s.c_str());
+    }
+    if (sPrefs.isKey("flip_180")) {
+        gAppConfig.flipDisplay = sPrefs.getBool("flip_180", false);
     }
     if (sPrefs.isKey("sensor")) {
         String s = sPrefs.getString("sensor", DEFAULT_SENSOR_TYPE);
@@ -156,6 +160,7 @@ void saveAppConfig() {
     sPrefs.putString("dev_name",  gAppConfig.deviceName);
     sPrefs.putString("hostname",  gAppConfig.hostname);
     sPrefs.putString("locale",    gAppConfig.locale);
+    sPrefs.putBool("flip_180",    gAppConfig.flipDisplay);
     sPrefs.putString("sensor",    gAppConfig.sensorType);
     sPrefs.putString("wifi_ssid", gAppConfig.wifiSsid);
     sPrefs.putString("wifi_pass", gAppConfig.wifiPassword);
@@ -186,6 +191,7 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     obj["device_name"]      = gAppConfig.deviceName;
     obj["hostname"]         = gAppConfig.hostname;
     obj["locale"]           = gAppConfig.locale;
+    obj["flip_display"]     = gAppConfig.flipDisplay;
     obj["sensor_type"]      = gAppConfig.sensorType;
     obj["wifi_ssid"]        = gAppConfig.wifiSsid;
     if (maskPasswords) {
@@ -271,6 +277,13 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
         const char* v = obj["locale"].as<const char*>();
         if (v && (strcmp(v, "de") == 0 || strcmp(v, "en") == 0) && strcmp(v, gAppConfig.locale) != 0) {
             safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), v);
+            anyChanged = true;
+        }
+    }
+    if (!obj["flip_display"].isNull()) {
+        bool f = obj["flip_display"].as<bool>();
+        if (f != gAppConfig.flipDisplay) {
+            gAppConfig.flipDisplay = f;
             anyChanged = true;
         }
     }

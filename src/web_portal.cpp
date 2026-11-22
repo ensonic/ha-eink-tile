@@ -276,13 +276,22 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
             <input type="text" id="hostname" maxlength="31">
           </div>
         </div>
-        <div class="row">
-          <label>Display Language / Locale</label>
-          <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
-          <select id="locale">
-            <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
-            <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
-          </select>
+        <div class="grid2">
+          <div class="row">
+            <label>Display Language / Locale</label>
+            <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
+            <select id="locale">
+              <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
+              <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>Display Orientation</label>
+            <select id="flip_display">
+              <option value="false">Normal (0&deg;)</option>
+              <option value="true">Flipped (180&deg;)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -409,7 +418,7 @@ const BTN_PIN_OPTS = [
   [18, 'GPIO 18'], [19, 'GPIO 19'], [23, 'GPIO 23'], [33, 'GPIO 33']
 ];
 const BTN_GPIO_IDS = ['btn1_gpio','btn2_gpio','btn3_gpio','btn4_gpio'];
-const fields = ['device_name','hostname','locale','sensor_type','wifi_ssid','wifi_password',
+const fields = ['device_name','hostname','locale','flip_display','sensor_type','wifi_ssid','wifi_password',
                 'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct',
                 'btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
 
@@ -511,7 +520,8 @@ async function saveConfig() {
   fields.forEach(k => {
     const el = document.getElementById(k);
     if (!el) return;
-    payload[k] = (el.type === 'number' || BTN_GPIO_IDS.includes(k)) ? Number(el.value) : el.value;
+    if (k === 'flip_display') payload[k] = (el.value === 'true');
+    else payload[k] = (el.type === 'number' || BTN_GPIO_IDS.includes(k)) ? Number(el.value) : el.value;
   });
   document.getElementById('msg').textContent = 'Saving to NVS...';
   try {

@@ -50,6 +50,7 @@ DEFAULT_CONFIG = {
     "device_name": "HA E-Ink Tile",
     "hostname": "ha-eink-tile",
     "locale": "de",
+    "flip_display": False,
     "sensor_type": "auto",
     "wifi_ssid": "",
     "wifi_password": "",
@@ -114,6 +115,10 @@ def build_nvs_partition(cfg: dict) -> bytes:
         make_entry(0, TYPE_U8, 1, NVS_NAMESPACE, struct.pack("<B", ns_id) + b"\xFF" * 7)
     )
 
+    def add_u8(key: str, val: int):
+        data8 = struct.pack("<B", val & 0xFF) + b"\xFF" * 7
+        entries.append(make_entry(ns_id, TYPE_U8, 1, key, data8))
+
     def add_u16(key: str, val: int):
         data8 = struct.pack("<H", val & 0xFFFF) + b"\xFF" * 6
         entries.append(make_entry(ns_id, TYPE_U16, 1, key, data8))
@@ -137,6 +142,7 @@ def build_nvs_partition(cfg: dict) -> bytes:
     add_sz("dev_name", str(cfg.get("device_name", DEFAULT_CONFIG["device_name"])))
     add_sz("hostname", str(cfg.get("hostname", DEFAULT_CONFIG["hostname"])))
     add_sz("locale", str(cfg.get("locale", DEFAULT_CONFIG["locale"])))
+    add_u8("flip_180", 1 if cfg.get("flip_display", False) else 0)
     add_sz("sensor", str(cfg.get("sensor_type", DEFAULT_CONFIG["sensor_type"])))
     add_sz("wifi_ssid", str(cfg.get("wifi_ssid", "")))
     add_sz("wifi_pass", str(cfg.get("wifi_password", "")))
@@ -235,6 +241,8 @@ def parse_nvs_partition(blob: bytes) -> dict:
         cfg["hostname"] = raw_kv["hostname"]
     if "locale" in raw_kv:
         cfg["locale"] = raw_kv["locale"]
+    if "flip_180" in raw_kv:
+        cfg["flip_display"] = bool(raw_kv["flip_180"])
     if "sensor" in raw_kv:
         cfg["sensor_type"] = raw_kv["sensor"]
     if "wifi_ssid" in raw_kv:
@@ -413,6 +421,8 @@ def collect_cli_updates(args) -> dict:
         updates["hostname"] = args.hostname
     if args.locale is not None:
         updates["locale"] = args.locale
+    if args.flip_display is not None:
+        updates["flip_display"] = args.flip_display
     if args.sensor_type is not None:
         updates["sensor_type"] = args.sensor_type
     if args.ssid is not None:
@@ -485,6 +495,12 @@ def main():
     parser.add_argument("--device-name", help="Home Assistant device name")
     parser.add_argument("--hostname", help="Wi-Fi hostname")
     parser.add_argument("--locale", choices=["de", "en"], help="Display language ('de' or 'en')")
+    parser.add_argument(
+        "--flip-display",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Rotate e-paper display 180 degrees (--flip-display / --no-flip-display)",
+    )
     parser.add_argument(
         "--sensor-type",
         choices=["auto", "sht4x", "dht22", "epd"],

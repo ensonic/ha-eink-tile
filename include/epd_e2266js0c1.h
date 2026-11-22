@@ -47,6 +47,11 @@ public:
     void begin();
     void clear();
 
+    // Rotate logical 296x152 display output by 180 degrees (useful when mounting
+    // the panel with the FPC ribbon exiting on the opposite side).
+    void setFlipped180(bool flipped);
+    bool isFlipped180() const { return _flipped180; }
+
     // Read the panel's on-die COG temperature sensor (0x41 TSE + 0x40 TSC, 0.5 C resolution)
     // via half-duplex bit-banged SPI on SDA (GPIO 14) without disturbing the displayed image.
     // Returns false if the display state machine is currently busy or readback is invalid.
@@ -99,8 +104,10 @@ private:
     bool _inAaPass2;
     bool _needsAaPass2;
     bool _hasPrevFrame;
+    bool _flipped180;
     SPISettings _spiSettings;
 
+    void mapLandscapeToPhysical(int x, int y, uint32_t& z, uint8_t& bitMask) const;
     void packCanvasesToBuffers();
     void loadFastDifferentialLut();
     void loadAaPass2Lut();

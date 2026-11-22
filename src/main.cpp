@@ -773,6 +773,7 @@ static void onButtonEvent(uint8_t buttonIndex, ButtonEventType eventType) {
 static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     Serial.println("[CFG] Applying updated runtime configuration...");
     applySensorCalibration();
+    epd.setFlipped180(gAppConfig.flipDisplay);
     buttons.configure(gAppConfig.buttonGpio);
 
     WiFi.setHostname(gAppConfig.hostname);
@@ -847,6 +848,7 @@ void setup() {
     loadAppConfig();
 
     epd.begin();
+    epd.setFlipped180(gAppConfig.flipDisplay);
     sht4x.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     dht.begin();
     buttons.begin(onButtonEvent);

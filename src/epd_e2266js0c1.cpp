@@ -100,6 +100,7 @@ EpdE2266JS0C1::EpdE2266JS0C1()
       _inAaPass2(false),
       _needsAaPass2(false),
       _hasPrevFrame(false),
+      _flipped180(false),
       _spiSettings(4000000, MSBFIRST, SPI_MODE0) {
     memset(_blackBuf, 0x00, EPD_BUF_SIZE);
     memset(_redBuf, 0x00, EPD_BUF_SIZE);
@@ -255,11 +256,25 @@ void EpdE2266JS0C1::clear() {
     memset(_aaBuf13, 0x00, EPD_BUF_SIZE);
 }
 
+void EpdE2266JS0C1::setFlipped180(bool flipped) {
+    if (_flipped180 != flipped) {
+        _flipped180   = flipped;
+        _hasPrevFrame = false; // Force full 3-color refresh on orientation change
+    }
+}
+
+void EpdE2266JS0C1::mapLandscapeToPhysical(int x, int y, uint32_t& z, uint8_t& bitMask) const {
+    int physX = _flipped180 ? (EPD_WIDTH - 1) - x : x;
+    int physY = _flipped180 ? y : (EPD_PHYS_WIDTH - 1) - y;
+    bitMask   = 1 << (7 - (physY & 7));
+    z         = (uint32_t)physX * (EPD_PHYS_WIDTH / 8) + (physY >> 3);
+}
+
 void EpdE2266JS0C1::setPixelTone(int x, int y, uint8_t tone0to3) {
     if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return;
-    int physY = (EPD_PHYS_WIDTH - 1) - y;
-    uint8_t bitMask = 1 << (7 - (physY & 7));
-    uint32_t z = (uint32_t)x * (EPD_PHYS_WIDTH / 8) + (physY >> 3);
+    uint32_t z;
+    uint8_t  bitMask;
+    mapLandscapeToPhysical(x, y, z, bitMask);
 
     if (tone0to3 & 0x01) _aaBuf10[z] |= bitMask;
     else                 _aaBuf10[z] &= ~bitMask;
@@ -270,9 +285,9 @@ void EpdE2266JS0C1::setPixelTone(int x, int y, uint8_t tone0to3) {
 
 uint8_t EpdE2266JS0C1::getPixelTone(int x, int y) const {
     if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return TONE_NONE;
-    int physY = (EPD_PHYS_WIDTH - 1) - y;
-    uint8_t bitMask = 1 << (7 - (physY & 7));
-    uint32_t z = (uint32_t)x * (EPD_PHYS_WIDTH / 8) + (physY >> 3);
+    uint32_t z;
+    uint8_t  bitMask;
+    mapLandscapeToPhysical(x, y, z, bitMask);
 
     uint8_t tone = 0;
     if (_aaBuf10[z] & bitMask) tone |= 0x01;
@@ -298,14 +313,15 @@ void EpdE2266JS0C1::packCanvasesToBuffers() {
     memset(_blackBuf, 0x00, EPD_BUF_SIZE);
     memset(_redBuf, 0x00, EPD_BUF_SIZE);
 
-    // Map landscape (x in 0..295, y in 0..151) to physical E2266JS0C1 buffer
+    // Map landscape (x in 0..295, y in 0..151) to physical E2266JS0C1 buffer (0° or 180° flipped)
     for (int y = 0; y < EPD_HEIGHT; y++) {
-        int physY = (EPD_PHYS_WIDTH - 1) - y;
+        int physY       = _flipped180 ? y : (EPD_PHYS_WIDTH - 1) - y;
         uint8_t bitMask = 1 << (7 - (physY & 7));
-        uint32_t byteY = (physY >> 3);
+        uint32_t byteY  = (physY >> 3);
 
         for (int x = 0; x < EPD_WIDTH; x++) {
-            uint32_t z = (uint32_t)x * (EPD_PHYS_WIDTH / 8) + byteY;
+            int physX    = _flipped180 ? (EPD_WIDTH - 1) - x : x;
+            uint32_t z   = (uint32_t)physX * (EPD_PHYS_WIDTH / 8) + byteY;
             bool isRed   = _redCanvas.getPixel(x, y);
             bool isBlack = _blackCanvas.getPixel(x, y);
 
