@@ -1,0 +1,639 @@
+#include "dashboard.h"
+#include "config.h"
+#include "roboto_2bpp.h"
+#include <time.h>
+#include <math.h>
+#include <string.h>
+
+// German & English weekday and month names
+static const char* const kWeekdaysDe[7] = {
+    "Sonntag", "Montag", "Dienstag", "Mittwoch",
+    "Donnerstag", "Freitag", "Samstag"
+};
+
+static const char* const kMonthsDe[12] = {
+    "Jan", "Feb", "Mar", "Apr", "Mai", "Jun",
+    "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"
+};
+
+static const char* const kWeekdaysEn[7] = {
+    "Sunday", "Monday", "Tuesday", "Wednesday",
+    "Thursday", "Friday", "Saturday"
+};
+
+static const char* const kMonthsEn[12] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
+enum SmileyMood {
+    MOOD_HAPPY = 0,
+    MOOD_NEUTRAL,
+    MOOD_SAD
+};
+
+static bool isEnglish(const char* locale) {
+    return locale && strcmp(locale, "en") == 0;
+}
+
+// Format localized date & time following RFC 822 / RFC 1123 date layout
+// ("<weekday>, DD Mon YYYY" — full localized weekday, 2-digit day, 3-letter month, 4-digit year, no dots):
+//   DE: "Montag, 09 Nov 2026" and "20:15"
+//   EN: "Monday, 09 Nov 2026" and "20:15"
+static bool getLocalizedDateTime(const char* locale,
+                                 String& outDate,
+                                 String& outTime,
+                                 int& outHour,
+                                 int& outMinute) {
+    struct tm timeinfo;
+    if (!getLocalTime(&timeinfo, 10)) {
+        outDate   = "HA E-INK TILE";
+        outTime   = "--:--";
+        outHour   = -1;
+        outMinute = -1;
+        return false;
+    }
+
+    const bool en    = isEnglish(locale);
+    const char* wday = en ? kWeekdaysEn[timeinfo.tm_wday % 7] : kWeekdaysDe[timeinfo.tm_wday % 7];
+    const char* mon  = en ? kMonthsEn[timeinfo.tm_mon % 12]   : kMonthsDe[timeinfo.tm_mon % 12];
+
+    char dateBuf[48];
+    snprintf(dateBuf, sizeof(dateBuf), "%s, %02d %s %04d",
+             wday, timeinfo.tm_mday, mon, timeinfo.tm_year + 1900);
+    outDate = dateBuf;
+
+    char timeBuf[16];
+    snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", timeinfo.tm_hour, timeinfo.tm_min);
+    outTime   = timeBuf;
+    outHour   = timeinfo.tm_hour;
+    outMinute = timeinfo.tm_min;
+    return true;
+}
+
+static SmileyMood evaluateComfortMood(float humidityPct, bool valid) {
+    if (!valid || isnan(humidityPct)) {
+        return MOOD_NEUTRAL;
+    }
+    if (humidityPct >= 40.0f && humidityPct <= 60.0f) {
+        return MOOD_HAPPY;
+    }
+    if ((humidityPct >= 30.0f && humidityPct < 40.0f) ||
+        (humidityPct > 60.0f && humidityPct <= 65.0f)) {
+        return MOOD_NEUTRAL;
+    }
+    return MOOD_SAD;
+}
+
+// Measure total horizontal advance of a 2-bit Roboto string
+static int measureRobotoAdvance(const EpdFont2bpp& font, const char* text) {
+    int curX = 0;
+    for (const char* p = text; *p; ++p) {
+        uint8_t c = (uint8_t)*p;
+        if (c < font.first || c > font.last) continue;
+        curX += font.glyphs[c - font.first].xAdvance;
+    }
+    return curX;
+}
+
+// Measure horizontal bounding box (xMinOffset, width) of a 2-bit Roboto string
+static void measureRobotoBounds(const EpdFont2bpp& font, const char* text, int& outMinX, int& outWidth) {
+    int curX = 0;
+    int minX = 32767;
+    int maxX = -32767;
+    for (const char* p = text; *p; ++p) {
+        uint8_t c = (uint8_t)*p;
+        if (c < font.first || c > font.last) continue;
+        const EpdGlyph2bpp& g = font.glyphs[c - font.first];
+        if (g.width > 0) {
+            int gx0 = curX + g.xOffset;
+            int gx1 = gx0 + g.width;
+            if (gx0 < minX) minX = gx0;
+            if (gx1 > maxX) maxX = gx1;
+        }
+        curX += g.xAdvance;
+    }
+    if (minX > maxX) {
+        outMinX  = 0;
+        outWidth = curX;
+    } else {
+        outMinX  = minX;
+        outWidth = maxX - minX;
+    }
+}
+
+// Render native 2-bit (4-level) FreeType-hinted Roboto text in Black + Grayscale AA on White
+static int drawRobotoBlack(EpdE2266JS0C1& epd, const EpdFont2bpp& font, int x, int y, const char* text) {
+    GFXcanvas1& black = epd.blackCanvas();
+    int curX = x;
+
+    for (const char* p = text; *p; ++p) {
+        uint8_t c = (uint8_t)*p;
+        if (c < font.first || c > font.last) continue;
+        const EpdGlyph2bpp& g = font.glyphs[c - font.first];
+
+        const uint8_t* bmp = font.bitmap + g.bitmapOffset;
+        int bitIdx = 0;
+        for (int row = 0; row < g.height; row++) {
+            int py = y + g.yOffset + row;
+            for (int col = 0; col < g.width; col++) {
+                int px = curX + g.xOffset + col;
+                uint8_t b = pgm_read_byte(&bmp[bitIdx >> 2]);
+                uint8_t shift = 6 - ((bitIdx & 3) * 2);
+                uint8_t level = (b >> shift) & 0x03;
+                bitIdx++;
+
+                if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) continue;
+
+                if (level == 3) {
+                    black.drawPixel(px, py, 1);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (level == 2 && !black.getPixel(px, py)) {
+                    epd.setPixelTone(px, py, TONE_GRAY_DARK);
+                } else if (level == 1 && !black.getPixel(px, py)) {
+                    if (epd.getPixelTone(px, py) != TONE_GRAY_DARK) {
+                        epd.setPixelTone(px, py, TONE_GRAY_LIGHT);
+                    }
+                }
+            }
+        }
+        curX += g.xAdvance;
+    }
+    return curX;
+}
+
+// Render native 2-bit (4-level) FreeType-hinted Roboto text as White cutout + Light-Red/Pink AA on Red
+static int drawRobotoWhiteOnRed(EpdE2266JS0C1& epd, const EpdFont2bpp& font, int x, int y, const char* text) {
+    GFXcanvas1& red = epd.redCanvas();
+    int curX = x;
+
+    for (const char* p = text; *p; ++p) {
+        uint8_t c = (uint8_t)*p;
+        if (c < font.first || c > font.last) continue;
+        const EpdGlyph2bpp& g = font.glyphs[c - font.first];
+
+        const uint8_t* bmp = font.bitmap + g.bitmapOffset;
+        int bitIdx = 0;
+        for (int row = 0; row < g.height; row++) {
+            int py = y + g.yOffset + row;
+            for (int col = 0; col < g.width; col++) {
+                int px = curX + g.xOffset + col;
+                uint8_t b = pgm_read_byte(&bmp[bitIdx >> 2]);
+                uint8_t shift = 6 - ((bitIdx & 3) * 2);
+                uint8_t level = (b >> shift) & 0x03;
+                bitIdx++;
+
+                if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) continue;
+
+                if (level >= 2) {
+                    // Levels 2 & 3 (>=50% coverage) form the crisp 2px Solid White glyph stroke
+                    red.drawPixel(px, py, 0);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (level == 1 && red.getPixel(px, py)) {
+                    // Level 1 (~35% sub-pixel edge) becomes Light Red / Pink on the Red banner
+                    epd.drawRedShadePixel(px, py, TONE_RED_LIGHT);
+                }
+            }
+        }
+        curX += g.xAdvance;
+    }
+    return curX;
+}
+
+// Helper: Apply a distance-field anti-aliased stroke sample at (px, py)
+// When isRed == false: Solid Black core + Dark Gray (TONE_GRAY_DARK) + Light Gray (TONE_GRAY_LIGHT)
+// When isRed == true:  Dark Red (TONE_RED_DARK) center spine + Solid Red body + Light Red (TONE_RED_LIGHT) outer edge
+static void applyAaStrokeSample(EpdE2266JS0C1& epd, int px, int py, float dist, float coreHalfW, bool isRed) {
+    if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) return;
+
+    if (!isRed) {
+        GFXcanvas1& black = epd.blackCanvas();
+        if (dist <= coreHalfW) {
+            black.drawPixel(px, py, 1);
+            epd.setPixelTone(px, py, TONE_NONE);
+        } else if (!black.getPixel(px, py)) {
+            uint8_t curTone = epd.getPixelTone(px, py);
+            if (dist <= coreHalfW + 0.55f) {
+                epd.setPixelTone(px, py, TONE_GRAY_DARK);
+            } else if (dist <= coreHalfW + 1.05f && curTone != TONE_GRAY_DARK) {
+                epd.setPixelTone(px, py, TONE_GRAY_LIGHT);
+            }
+        }
+    } else {
+        GFXcanvas1& red = epd.redCanvas();
+        if (dist <= coreHalfW * 0.45f) {
+            // Deep Dark Red / Burgundy spine at the very center of the stroke
+            epd.drawRedShadePixel(px, py, TONE_RED_DARK);
+        } else if (dist <= coreHalfW + 0.15f) {
+            // Saturated Red main body
+            red.drawPixel(px, py, 1);
+            epd.setPixelTone(px, py, TONE_NONE);
+        } else if (!red.getPixel(px, py)) {
+            if (dist <= coreHalfW + 0.85f) {
+                // Smooth Light Red / Pink outer anti-aliased fringe against White background
+                epd.drawRedShadePixel(px, py, TONE_RED_LIGHT);
+            }
+        }
+    }
+}
+
+// Draw a 44x44 comfort smiley centered at (cx, cy) using distance-field Grayscale or Red-Shade anti-aliasing
+static void drawSmiley(EpdE2266JS0C1& epd, int cx, int cy, int r, SmileyMood mood) {
+    const bool isRed = (mood == MOOD_SAD);
+    const float ringR = (float)r - 0.5f;
+    const int ir = r + 3;
+
+    // 1. Outer face ring (distance-field circle of radius ringR)
+    for (int dy = -ir; dy <= ir; dy++) {
+        for (int dx = -ir; dx <= ir; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            float distFromRing = fabsf(d - ringR);
+            applyAaStrokeSample(epd, cx + dx, cy + dy, distFromRing, 0.70f, isRed);
+        }
+    }
+
+    // 2. Eyes at (cx - 7, cy - 6) and (cx + 7, cy - 6)
+    const int eyeOffsets[2] = {-7, 7};
+    for (int e = 0; e < 2; e++) {
+        int ex = cx + eyeOffsets[e];
+        int ey = cy - 6;
+        for (int dy = -4; dy <= 4; dy++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                float d = sqrtf((float)(dx * dx + dy * dy));
+                applyAaStrokeSample(epd, ex + dx, ey + dy, d, 1.85f, isRed);
+            }
+        }
+    }
+
+    // 3. Mouth
+    if (mood == MOOD_HAPPY) {
+        // Smile arc (parabola curving down in screen Y)
+        for (int dx = -11; dx <= 11; dx++) {
+            float yCenter = (float)cy + 7.5f - (float)(dx * dx) / 18.0f;
+            float slope   = -2.0f * (float)dx / 18.0f;
+            float norm    = sqrtf(1.0f + slope * slope);
+            for (int py = cy - 1; py <= cy + 11; py++) {
+                float perpDist = fabsf((float)py - yCenter) / norm;
+                if (abs(dx) == 11) perpDist += 0.45f; // Taper arc tips smoothly
+                applyAaStrokeSample(epd, cx + dx, py, perpDist, 0.68f, false);
+            }
+        }
+    } else if (mood == MOOD_NEUTRAL) {
+        // Straight neutral line with anti-aliased rounded caps
+        for (int py = cy + 5; py <= cy + 8; py++) {
+            for (int dx = -10; dx <= 10; dx++) {
+                float clampedX = (dx < -8) ? -8.0f : ((dx > 8) ? 8.0f : (float)dx);
+                float ddx = (float)dx - clampedX;
+                float ddy = (float)py - ((float)cy + 6.5f);
+                float dist = sqrtf(ddx * ddx + ddy * ddy);
+                applyAaStrokeSample(epd, cx + dx, py, dist, 0.70f, false);
+            }
+        }
+    } else {
+        // Frown arc in Red + Dark Red spine + Light Red/Pink outer fringe
+        for (int dx = -11; dx <= 11; dx++) {
+            float yCenter = (float)cy + 4.5f + (float)(dx * dx) / 18.0f;
+            float slope   = 2.0f * (float)dx / 18.0f;
+            float norm    = sqrtf(1.0f + slope * slope);
+            for (int py = cy + 2; py <= cy + 14; py++) {
+                float perpDist = fabsf((float)py - yCenter) / norm;
+                if (abs(dx) == 11) perpDist += 0.45f;
+                applyAaStrokeSample(epd, cx + dx, py, perpDist, 0.68f, true);
+            }
+        }
+    }
+}
+
+// Draw a 17x15 Wi-Fi icon (dot + 3 concentric 90-degree upper arc segments)
+// centered horizontally at cx, with bottom of dot at bottomY, using sub-pixel Grayscale AA.
+static void drawWifiIcon(EpdE2266JS0C1& epd, int cx, int bottomY) {
+    // 1. Anti-aliased bottom dot centered at (cx, bottomY - 1.3f)
+    const float dotCy = (float)bottomY - 1.3f;
+    for (int dy = -4; dy <= 2; dy++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            int px = cx + dx;
+            int py = bottomY + dy;
+            float d = sqrtf((float)(dx * dx) + ((float)py - dotCy) * ((float)py - dotCy));
+            applyAaStrokeSample(epd, px, py, d, 1.25f, false);
+        }
+    }
+
+    // 2. 3 concentric upper-quadrant arcs at radii 5, 9, 13 with distance-field AA
+    const float radii[3] = {5.0f, 9.0f, 13.0f};
+    for (int i = 0; i < 3; i++) {
+        float r = radii[i];
+        float maxAngle = 0.7854f; // 45 degrees from vertical
+        int bound = (int)ceilf(r + 2.0f);
+        for (int dy = -bound; dy <= 0; dy++) {
+            for (int dx = -bound; dx <= bound; dx++) {
+                float d = sqrtf((float)(dx * dx + dy * dy));
+                if (fabsf(d - r) > 1.85f) continue;
+
+                float angle = atan2f(fabsf((float)dx), (float)(-dy));
+                float dist;
+                if (angle <= maxAngle) {
+                    dist = fabsf(d - r);
+                } else {
+                    // Distance to the 45-degree arc endpoint cap
+                    float endX = r * sinf(maxAngle);
+                    float endY = -r * cosf(maxAngle);
+                    float ex = fabsf((float)dx) - endX;
+                    float ey = (float)dy - endY;
+                    dist = sqrtf(ex * ex + ey * ey);
+                }
+                applyAaStrokeSample(epd, cx + dx, (bottomY - 1) + dy, dist, 0.62f, false);
+            }
+        }
+    }
+}
+
+// Draw a 17x16 Home Assistant logo (house with chimney + 3-node internal tree cutout)
+// with top-left corner at (x, y), including 4-level Grayscale AA on the 45-deg roof and tree branches.
+static void drawHomeAssistantIcon(EpdE2266JS0C1& epd, int x, int y) {
+    // 0 = White, 1 = Light Gray (TONE_GRAY_LIGHT), 2 = Dark Gray (TONE_GRAY_DARK), 3 = Solid Black
+    static const char* const kHaMap[16] = {
+        "       131       ", // Row 0: roof peak with AA shoulder
+        "      13331 2331 ", // Row 1: roof + chimney top AA
+        "     13333323331 ", // Row 2: roof + chimney
+        "    133333333331 ", // Row 3: roof slope
+        "   1333333333331 ", // Row 4: roof slope
+        "  133332002333331", // Row 5: top tree node cutout with AA ring
+        " 1333330002333333", // Row 6: top tree node cutout
+        "13333332132333333", // Row 7: eave + top stem
+        "33320023133200233", // Row 8: L/R tree nodes with AA corners
+        "12320023133200231", // Row 9: L/R tree nodes + eave overhang AA
+        "  3332131312333  ", // Row 10: 45-deg branches with AA diagonals
+        "  3333210123333  ", // Row 11: branches join stem with AA
+        "  3333331333333  ", // Row 12: lower stem
+        "  3333331333333  ", // Row 13: lower stem
+        "  3333331333333  ", // Row 14: lower stem
+        "  3333330333333  "  // Row 15: base
+    };
+
+    GFXcanvas1& black = epd.blackCanvas();
+    for (int row = 0; row < 16; row++) {
+        const char* line = kHaMap[row];
+        for (int col = 0; col < 17; col++) {
+            char c = line[col];
+            int px = x + col;
+            int py = y + row;
+            if (c == '3') {
+                black.drawPixel(px, py, 1);
+                epd.setPixelTone(px, py, TONE_NONE);
+            } else if (c == '2') {
+                epd.drawGrayPixel(px, py, TONE_GRAY_DARK);
+            } else if (c == '1') {
+                epd.drawGrayPixel(px, py, TONE_GRAY_LIGHT);
+            } else {
+                black.drawPixel(px, py, 0);
+                epd.setPixelTone(px, py, TONE_NONE);
+            }
+        }
+    }
+}
+
+// Draw the Enlightenment-style Red titlebar (y = 0..29) on the left transitioning via
+// 3 tapering forward-leaning diagonal stripes ('///') with Light-Red/Pink AA into White on the right.
+static void drawHeaderRetroSlashes(EpdE2266JS0C1& epd) {
+    GFXcanvas1& red = epd.redCanvas();
+    static const float kIntervals[4][2] = {
+        { -999.0f,  0.0f },        // Solid Red titlebar body on left
+        {    1.3f,  1.3f + 4.2f }, // Wide Red slash   (4.2 px)
+        {    7.5f,  7.5f + 2.4f }, // Medium Red slash (2.4 px)
+        {   12.7f, 12.7f + 1.1f }  // Thin Red slash   (1.1 px)
+    };
+    static const float kSubOffsets[4] = { -0.375f, -0.125f, 0.125f, 0.375f };
+
+    for (int py = 0; py < 30; py++) {
+        float edge = 217.5f + (14.5f - (float)py) * 0.24f;
+        for (int px = 0; px < 238; px++) {
+            float rel = (float)px - edge;
+            if (rel <= -0.5f) {
+                red.drawPixel(px, py, 1);
+                continue;
+            }
+            int hits = 0;
+            for (int s = 0; s < 4; s++) {
+                float r = rel + kSubOffsets[s];
+                for (int k = 0; k < 4; k++) {
+                    if (r >= kIntervals[k][0] && r <= kIntervals[k][1]) {
+                        hits++;
+                        break;
+                    }
+                }
+            }
+            if (hits >= 3) {
+                red.drawPixel(px, py, 1);
+                epd.setPixelTone(px, py, TONE_NONE);
+            } else if (hits >= 1) {
+                epd.drawRedShadePixel(px, py, TONE_RED_LIGHT);
+            }
+        }
+    }
+}
+
+Dashboard::Dashboard(EpdE2266JS0C1& epd)
+    : _epd(epd),
+      _forceRefresh(true),
+      _forceFullRefresh(true),
+      _lastDisplayMs(0),
+      _lastDispTempC(NAN),
+      _lastDispHumidPct(NAN),
+      _lastDispMinute(-1),
+      _lastFullRefreshHour(-1),
+      _lastDispMood(-1),
+      _lastDispDate(""),
+      _customStatusText("") {
+}
+
+void Dashboard::requestRefresh(bool fullRefresh) {
+    _forceRefresh = true;
+    if (fullRefresh) {
+        _forceFullRefresh = true;
+    }
+}
+
+void Dashboard::setStatusText(const String& text) {
+    _customStatusText = text;
+    _forceRefresh     = true;
+}
+
+void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
+    _epd.clear();
+    GFXcanvas1& black = _epd.blackCanvas();
+    const bool en     = isEnglish(data.locale);
+
+    // ------------------------------------------------------------------------
+    // 1. Top Window Titlebar (y = 0..29, 30px tall)
+    //    Left:   White localized date on Red background + Enlightenment '///' transition
+    //    Right:  Larger 22px Bold HH:MM time in Black + Grayscale AA on open White area
+    // ------------------------------------------------------------------------
+    drawHeaderRetroSlashes(_epd);
+
+    String dateStr, timeStr;
+    int currentHour = -1, currentMinute = -1;
+    getLocalizedDateTime(data.locale, dateStr, timeStr, currentHour, currentMinute);
+
+    int dateAdv = measureRobotoAdvance(kRobotoMedium16, dateStr.c_str());
+    int dateX   = (dateAdv <= 207) ? 6 : max(3, 213 - dateAdv);
+    drawRobotoWhiteOnRed(_epd, kRobotoMedium16, dateX, 21, dateStr.c_str());
+
+    // Draw larger HH:MM in 22px Roboto Bold right-aligned on the White right side of the header
+    int timeMinX = 0, timeW = 0;
+    measureRobotoBounds(kRobotoBold22, timeStr.c_str(), timeMinX, timeW);
+    int timeX = (EPD_WIDTH - 4 - timeW) - timeMinX;
+    drawRobotoBlack(_epd, kRobotoBold22, timeX, 23, timeStr.c_str());
+
+    // ------------------------------------------------------------------------
+    // 2. Window Frame (y = 30..151) & Main Sensor Area (y = 30..121)
+    // ------------------------------------------------------------------------
+    // Desktop-window-style Black border starting right below the top bar
+    black.drawRect(0, 30, EPD_WIDTH, EPD_HEIGHT - 30, 1);
+
+    // Single vertical divider between Temperature and Humidity (no divider before Smiley)
+    black.drawFastVLine(138, 36, 80, 1);
+
+    // Section labels in 2-bit Roboto Bold 11px (localized DE / EN)
+    drawRobotoBlack(_epd, kRobotoBold10, 10, 46, en ? "TEMPERATURE" : "TEMPERATUR");
+    drawRobotoBlack(_epd, kRobotoBold10, 148, 46, en ? "HUMIDITY" : "LUFTFEUCHTE");
+
+    // Large Temperature value in 2-bit Roboto Bold 40px
+    char tempBuf[16];
+    if (data.tempValid && !isnan(data.temperatureC)) {
+        snprintf(tempBuf, sizeof(tempBuf), "%.1f", data.temperatureC);
+    } else {
+        snprintf(tempBuf, sizeof(tempBuf), "--.-");
+    }
+    int tempEndX = drawRobotoBlack(_epd, kRobotoBold36, 8, 98, tempBuf);
+
+    // Anti-aliased Degree symbol (°) + C
+    int degX = tempEndX + 6;
+    int degY = 73;
+    for (int dy = -5; dy <= 5; dy++) {
+        for (int dx = -5; dx <= 5; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            applyAaStrokeSample(_epd, degX + dx, degY + dy, fabsf(d - 2.6f), 0.62f, false);
+        }
+    }
+    drawRobotoBlack(_epd, kRobotoBold16, degX + 6, 85, "C");
+
+    // Large Humidity value in 2-bit Roboto Bold 40px + optional Comfort Smiley
+    int dispMood = -1;
+    if (data.humidValid && !isnan(data.humidityPct)) {
+        char humBuf[16];
+        snprintf(humBuf, sizeof(humBuf), "%.0f", data.humidityPct);
+        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, 148, 98, humBuf);
+        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85, "%");
+
+        // Comfort Smiley in right zone (centered at x=260, y=76)
+        SmileyMood mood = evaluateComfortMood(data.humidityPct, true);
+        drawSmiley(_epd, 260, 76, 21, mood);
+        dispMood = (int)mood;
+    } else if (data.tempValid) {
+        // Fallback temperature-only sensor (e.g. built-in EPD COG sensor): show N/A and omit smiley
+        drawRobotoBlack(_epd, kRobotoBold36, 148, 98, "N/A");
+    } else {
+        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, 148, 98, "--");
+        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85, "%");
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. Bottom Status / Home Assistant Bar (y = 122..151)
+    // ------------------------------------------------------------------------
+    black.drawFastHLine(0, 122, EPD_WIDTH, 1);
+
+    if (_customStatusText.length() > 0) {
+        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, _customStatusText.c_str());
+    } else if (!data.wifiConnected && data.apActive) {
+        String apMsg = String("AP: ") + (data.apSsid ? data.apSsid : "") + " | 192.168.4.1";
+        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, apMsg.c_str());
+    } else if (!data.tempValid && !data.humidValid) {
+        const char* msg = en ? "Sensor: no signal" : "Sensor: kein Signal";
+        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, msg);
+    } else if (data.wifiConnected) {
+        drawWifiIcon(_epd, 17, 143);
+        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, data.ipAddress);
+        if (data.mqttConnected) {
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
+            drawHomeAssistantIcon(_epd, curX, 128);
+            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "OK");
+        }
+    } else {
+        String srcOk = String(data.sensorSourceName ? data.sensorSourceName : "Sensor") + " OK | ";
+        int wfX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, srcOk.c_str());
+        drawWifiIcon(_epd, wfX + 9, 143);
+        drawRobotoBlack(_epd, kRobotoMedium16, wfX + 22, 143, en ? "offline" : "getrennt");
+    }
+
+    // Decide between Full 3-color OTP refresh and Fast B/W differential refresh:
+    // Run a Full 3-color refresh when:
+    // - Boot / forced full refresh (_forceFullRefresh)
+    // - On the hour (currentMinute == 0 and hour changed)
+    // - Red content changed (date string changed or comfort smiley mood/visibility changed)
+    bool redContentChanged = (dateStr != _lastDispDate) || (dispMood != _lastDispMood);
+    bool onTheHour         = (currentMinute == 0 && currentHour != -1 && currentHour != _lastFullRefreshHour);
+    bool useFast           = preferFastUpdate && !_forceFullRefresh && !redContentChanged && !onTheHour;
+
+    int8_t panelTemp = (data.tempValid && !isnan(data.temperatureC))
+                           ? (int8_t)lroundf(data.temperatureC)
+                           : 25;
+    if (_epd.startUpdate(panelTemp, useFast)) {
+        _lastDisplayMs    = millis();
+        _lastDispTempC    = data.tempValid  ? data.temperatureC : NAN;
+        _lastDispHumidPct = data.humidValid ? data.humidityPct  : NAN;
+        _lastDispMinute   = currentMinute;
+        _lastDispMood     = dispMood;
+        _lastDispDate     = dateStr;
+        _forceRefresh     = false;
+        if (!useFast) {
+            _forceFullRefresh    = false;
+            _lastFullRefreshHour = currentHour;
+        }
+    }
+}
+
+void Dashboard::loop(const DashboardData& data) {
+    if (_epd.isBusy()) return;
+
+    uint32_t sinceLastDisp = millis() - _lastDisplayMs;
+    bool shouldRefresh     = false;
+    bool preferFastUpdate  = true;
+
+    String d, t;
+    int curHour = -1, curMin = -1;
+    bool timeValid = getLocalizedDateTime(data.locale, d, t, curHour, curMin);
+
+    if (_forceRefresh) {
+        shouldRefresh    = true;
+        preferFastUpdate = !_forceFullRefresh;
+    } else if (_lastDispMinute == -1 && timeValid && curMin != -1) {
+        // If NTP synced after the initial boot screen, refresh immediately
+        shouldRefresh    = true;
+        preferFastUpdate = true;
+    } else if (sinceLastDisp >= DISPLAY_MAX_INTERVAL_MS) {
+        // Mandatory 24h anti-ghosting full refresh
+        shouldRefresh    = true;
+        preferFastUpdate = false;
+    } else if (REFRESH_EVERY_MINUTE && timeValid && curMin != _lastDispMinute) {
+        // Update right when the minute ticks over (full refresh on the hour is handled in renderNow)
+        shouldRefresh    = true;
+        preferFastUpdate = true;
+    } else if (sinceLastDisp >= DISPLAY_MIN_INTERVAL_MS) {
+        // Refresh if sensor changed significantly or every DISPLAY_MIN_INTERVAL_MS
+        bool tempChanged  = data.tempValid && (isnan(_lastDispTempC) ||
+                            fabsf(data.temperatureC - _lastDispTempC) >= TEMP_DELTA_THRESHOLD_C);
+        bool humidChanged = (data.humidValid != !isnan(_lastDispHumidPct)) ||
+                            (data.humidValid && (isnan(_lastDispHumidPct) ||
+                            fabsf(data.humidityPct - _lastDispHumidPct) >= HUMID_DELTA_THRESHOLD_PCT));
+        bool timeChanged  = timeValid && (curMin != _lastDispMinute);
+
+        if (tempChanged || humidChanged || timeChanged) {
+            shouldRefresh    = true;
+            preferFastUpdate = true;
+        }
+    }
+
+    if (shouldRefresh) {
+        renderNow(data, preferFastUpdate);
+    }
+}
