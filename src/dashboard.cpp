@@ -71,18 +71,35 @@ static bool getLocalizedDateTime(const char* locale,
     return true;
 }
 
-static SmileyMood evaluateComfortMood(float humidityPct, bool valid) {
+// Evaluate comfort mood with +/-1.0% RH hysteresis to prevent threshold chatter
+// on high-resolution sensors (e.g. SHT41 hovering near 30%, 40%, 60%, or 65%):
+//   HAPPY:   enter [40..60],  stay [39..61]  (Black)
+//   NEUTRAL: intermediate zones              (Black)
+//   SAD:     enter <30 or >65, stay <31 or >64 (Red)
+static SmileyMood evaluateComfortMood(float humidityPct, bool valid, int prevMood) {
     if (!valid || isnan(humidityPct)) {
         return MOOD_NEUTRAL;
     }
-    if (humidityPct >= 40.0f && humidityPct <= 60.0f) {
+
+    if (prevMood == MOOD_HAPPY) {
+        if (humidityPct >= 39.0f && humidityPct <= 61.0f) {
+            return MOOD_HAPPY;
+        }
+    } else if (humidityPct >= 40.0f && humidityPct <= 60.0f) {
         return MOOD_HAPPY;
     }
-    if ((humidityPct >= 30.0f && humidityPct < 40.0f) ||
-        (humidityPct > 60.0f && humidityPct <= 65.0f)) {
+
+    if (prevMood == MOOD_SAD) {
+        if (humidityPct < 31.0f || humidityPct > 64.0f) {
+            return MOOD_SAD;
+        }
         return MOOD_NEUTRAL;
     }
-    return MOOD_SAD;
+    if (humidityPct < 30.0f || humidityPct > 65.0f) {
+        return MOOD_SAD;
+    }
+
+    return MOOD_NEUTRAL;
 }
 
 // Measure total horizontal advance of a 2-bit Roboto string
@@ -526,7 +543,7 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
         drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85, "%");
 
         // Comfort Smiley in right zone (centered at x=260, y=76)
-        SmileyMood mood = evaluateComfortMood(data.humidityPct, true);
+        SmileyMood mood = evaluateComfortMood(data.humidityPct, true, _lastDispMood);
         drawSmiley(_epd, 260, 76, 21, mood);
         dispMood = (int)mood;
     } else if (data.tempValid) {
@@ -566,13 +583,25 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     }
 
     // Decide between Full 3-color OTP refresh and Fast B/W differential refresh:
-    // Run a Full 3-color refresh when:
+    // Run a Full 3-color refresh ONLY when:
     // - Boot / forced full refresh (_forceFullRefresh)
     // - On the hour (currentMinute == 0 and hour changed)
-    // - Red content changed (date string changed or comfort smiley mood/visibility changed)
-    bool redContentChanged = (dateStr != _lastDispDate) || (dispMood != _lastDispMood);
+    // - Red content actually changed (date string changed, or entering/leaving MOOD_SAD;
+    //   MOOD_HAPPY <-> MOOD_NEUTRAL transitions are pure B/W and use fast refresh!)
+    bool dateChanged       = (dateStr != _lastDispDate);
+    bool redMoodChanged    = (dispMood == MOOD_SAD) != (_lastDispMood == MOOD_SAD);
+    bool redContentChanged = dateChanged || redMoodChanged;
     bool onTheHour         = (currentMinute == 0 && currentHour != -1 && currentHour != _lastFullRefreshHour);
     bool useFast           = preferFastUpdate && !_forceFullRefresh && !redContentChanged && !onTheHour;
+
+    if (!useFast) {
+        Serial.printf("[Dashboard] FULL refresh reason: preferFast=%d forceFull=%d onTheHour=%d date=%d redMood=%d\r\n",
+                      preferFastUpdate ? 1 : 0,
+                      _forceFullRefresh ? 1 : 0,
+                      onTheHour ? 1 : 0,
+                      dateChanged ? 1 : 0,
+                      redMoodChanged ? 1 : 0);
+    }
 
     int8_t panelTemp = (data.tempValid && !isnan(data.temperatureC))
                            ? (int8_t)lroundf(data.temperatureC)
