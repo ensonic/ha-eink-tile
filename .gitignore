@@ -12,3 +12,6 @@ configure.sh
 .DS_Store
 __pycache__/
 *.pyc
+
+# Generated 3D print meshes (rebuilt via 3d/Makefile)
+3d/*.stl

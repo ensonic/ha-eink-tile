@@ -1,0 +1,23 @@
+{
+    "parameterSets": {
+        "front": {
+            "part": "1"
+        },
+        "back": {
+            "part": "2"
+        },
+        "retainer": {
+            "part": "3"
+        },
+        "test-snap": {
+            "part": "4"
+        },
+        "baffle": {
+            "part": "5"
+        },
+        "print": {
+            "part": "6"
+        }
+    },
+    "fileFormatVersion": "1"
+}
