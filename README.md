@@ -15,7 +15,7 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 - 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons, and custom status text pushed from Home Assistant.
 - 🌡️ **Multi-Sensor Auto-Detection & Fallback:** Automatically probes **`SHT40`/`SHT41`/`SHT45`** (I²C on `GPIO 21`/`22`) → **`AM2303`/`DHT22`** (`GPIO 32`) → the e-paper panel's built-in `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution, displaying `N/A` for humidity and omitting the comfort smiley). Can also be pinned manually in the Web UI or via `--sensor-type`.
 - 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, configurable Pushbuttons (`event` entities + `device_automation` short/long-press triggers), and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
-- 🔘 **Up to 4 Optional Pushbuttons:** Configurable via Web UI or CLI (`Unused` or safe `INPUT_PULLUP` GPIOs `4, 16, 17, 18, 19, 23, 33` with duplicate-pin protection), supporting debounced `short_press` and `long_press` (`≥ 600 ms`) MQTT events for toggling lights or running automations.
+- 🔘 **Up to 4 Optional Buttons (Mechanical or Capacitive Touch):** Configurable via Web UI or CLI (`--button-mode gpio|touch`, with duplicate-pin protection), supporting either active-low pushbuttons (`INPUT_PULLUP` on `4, 16, 17, 18, 19, 23, 33`) or zero-resistor ESP32 native capacitive touch pads/split-pins (`touchRead()` on `4, 12, 32, 33` with auto-calibrating baseline drift tracking), emitting debounced `short_press` and `long_press` (`≥ 600 ms`) MQTT events.
 - 🔐 **Zero Hardcoded Secrets:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and can be managed via Web UI, First-Time SoftAP, USB Serial, or `esptool.py`.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
 
@@ -52,9 +52,13 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 
 *(Avoid ESP32 input-only pins `34, 35, 36, 39` and e-paper SPI/control pins `13, 14, 15, 25, 26, 27`.)*
 
-### Optional Pushbuttons (Up to 4)
+### Optional Buttons (Up to 4 — Mechanical or Capacitive Touch)
 
-Wire each momentary pushbutton between one of the safe `INPUT_PULLUP`-capable GPIOs (**`4, 16, 17, 18, 19, 23, 33`**) and **`GND`** (no external pull-up resistors needed). Enable and name each button in the Web UI (`Pushbuttons` card) or via `--btn1-gpio`..`--btn4-gpio` in [`scripts/configure.py`](scripts/configure.py).
+Select the input mode in the Web UI (`Buttons` card) or via `--button-mode gpio|touch` and `--btn1-gpio`..`--btn4-gpio` in [`scripts/configure.py`](scripts/configure.py):
+
+- **Mechanical Pushbuttons (`button_mode = gpio`, default):** Wire each momentary switch between one of the safe `INPUT_PULLUP`-capable GPIOs (**`4, 16, 17, 18, 19, 23, 33`**) and **`GND`** (no external pull-up resistors needed).
+- **Capacitive Touch Pads / Split-Pins (`button_mode = touch`):** Uses the ESP32's built-in hardware touch peripheral (`touchRead()`) with **zero external resistors or libraries** — wire 1 lead directly from each touch pad/split-pin to **`GPIO 4 (T0)`**, **`GPIO 12 (T5)`**, **`GPIO 32 (T9)`**, or **`GPIO 33 (T8)`**. *(Note: `GPIO 2 (T2)` is hardware-loaded on the Waveshare board; `GPIO 32` automatically disables DHT22 polling when assigned as a button; `GPIO 12` is safe with a floating pad that has no pull-up to `3.3 V`.)*
+  - Baseline capacitance auto-calibrates on boot/reconfig and slowly tracks ambient drift; touch sampling pauses during e-paper refreshes to prevent booster noise.
 
 - Each enabled button publishes non-retained `{"event_type":"short_press"}` or `{"event_type":"long_press"}` (`≥ 600 ms`) events to `<device_id>/btn/<1..4>/event`.
 - Home Assistant automatically discovers both an **`event`** entity (visible on the Device Page) and native **`device_automation`** triggers (*short pressed* / *long pressed*). Setting a button back to `Unused` clears its discovery topics automatically.

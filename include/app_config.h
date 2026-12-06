@@ -6,6 +6,9 @@
 
 // Safe INPUT_PULLUP-capable GPIOs exposed on the Waveshare ESP32 header
 static const int8_t kAllowedButtonPins[] = { 4, 16, 17, 18, 19, 23, 33 };
+// Verified ESP32 native hardware capacitive touch GPIOs on Waveshare ESP32 header
+// (T0=4, T5=12, T9=32, T8=33; note T2=GPIO2 is loaded on the Waveshare board)
+static const int8_t kAllowedTouchPins[]  = { 4, 12, 32, 33 };
 
 // Persistent runtime configuration stored in ESP32 NVS namespace "eink_tile" (at flash 0x9000)
 struct AppConfig {
@@ -22,14 +25,21 @@ struct AppConfig {
     char     mqttPassword[64];
     float    tempOffsetC;
     float    humidOffsetPct;
-    int8_t   buttonGpio[MAX_BUTTONS];      // -1 = Unused, or one of kAllowedButtonPins
+    char     buttonMode[8];                // "gpio" (INPUT_PULLUP) or "touch" (ESP32 touchRead)
+    int8_t   buttonGpio[MAX_BUTTONS];      // -1 = Unused, or valid pin for buttonMode
     char     buttonName[MAX_BUTTONS][24];  // Friendly HA name (default "Button 1".."Button 4")
 };
 
 extern AppConfig gAppConfig;
 
-// Returns true if pin == -1 (unused) or in kAllowedButtonPins
-bool isAllowedButtonGpio(int pin);
+// Returns true if pin == -1 (unused) or allowed for the given mode
+bool isAllowedButtonGpio(int pin, bool touchMode = false);
+
+// Returns true if gAppConfig.buttonMode is "touch"
+bool isTouchButtonMode();
+
+// Returns true if any enabled button is currently assigned to the given GPIO
+bool isButtonUsingGpio(int pin);
 
 // Initialize defaults and load saved values from NVS namespace "eink_tile"
 void loadAppConfig();

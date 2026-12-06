@@ -23,13 +23,14 @@ public:
 
     // Returns true if the active/auto sensor selection may rely on a DHT22 that needs
     // a 2-second power-up stabilization wait at boot.
-    bool needsBootStabilization(const char* sensorType);
+    bool needsBootStabilization(const char* sensorType, bool allowDht = true);
 
     // Read according to sensorType ("auto", "sht4x", "dht22", "epd") and apply offsets.
     void read(const char* sensorType,
               float tempOffsetC,
               float humidOffsetPct,
-              bool allowBlockingRetry = false);
+              bool allowBlockingRetry = false,
+              bool allowDht = true);
 
     // Re-apply calibration offsets to the last raw reading (e.g. after Web UI save).
     void applyCalibration(float tempOffsetC, float humidOffsetPct);
@@ -45,6 +46,7 @@ private:
     EpdE2266JS0C1* _epd;
     Sht4xSensor    _sht4x;
     DHT            _dht;
+    bool           _dhtStarted;
 
     SensorSource   _source;
     bool           _tempValid;

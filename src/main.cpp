@@ -82,7 +82,7 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     Serial.println("[CFG] Applying updated runtime configuration...");
     sensors.applyCalibration(gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct);
     epd.setFlipped180(gAppConfig.flipDisplay);
-    buttons.configure(gAppConfig.buttonGpio);
+    buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     WiFi.setHostname(gAppConfig.hostname);
 
@@ -158,19 +158,20 @@ void setup() {
     epd.setFlipped180(gAppConfig.flipDisplay);
     sensors.begin(epd);
     buttons.begin(onButtonEvent);
-    buttons.configure(gAppConfig.buttonGpio);
+    buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     bool startFallbackAp = setupWifiNonBlocking();
     webPortal.begin(onConfigUpdated, onHaRefreshRequested, startFallbackAp);
     haMqtt.begin(onHaRefreshRequested, onHaStatusTextReceived);
     haMqtt.loop();
 
-    // Only wait 2s for DHT22 power-up stabilization if DHT22 may be used
-    bool wantDht = sensors.needsBootStabilization(gAppConfig.sensorType);
+    // Only wait 2s for DHT22 power-up stabilization if DHT22 may be used (and GPIO 32 isn't a button)
+    bool allowDht = !isButtonUsingGpio(DHT_PIN);
+    bool wantDht = sensors.needsBootStabilization(gAppConfig.sensorType, allowDht);
     if (wantDht) {
         delay(2000);
     }
-    sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct, wantDht);
+    sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct, wantDht, allowDht);
     syncLiveTelemetry();
     gLastSensorReadMs = millis();
 
@@ -183,7 +184,7 @@ void loop() {
 
     // 1. Drive non-blocking e-paper state machine, buttons, Web Portal & Serial CLI
     epd.loop();
-    buttons.loop();
+    buttons.loop(epd.isBusy());
     webPortal.loop();
     pollSerialConfigCommands(onConfigUpdated);
 
@@ -210,7 +211,8 @@ void loop() {
     if ((gForceSensorRead && !epd.isBusy()) || (now - gLastSensorReadMs >= SENSOR_INTERVAL_MS)) {
         gForceSensorRead  = false;
         gLastSensorReadMs = now;
-        sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct, false);
+        sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct,
+                     false, !isButtonUsingGpio(DHT_PIN));
         syncLiveTelemetry();
     }
 

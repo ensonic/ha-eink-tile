@@ -365,10 +365,17 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <h2>Pushbuttons (Home Assistant MQTT)</h2>
+        <h2>Buttons (Home Assistant MQTT)</h2>
+        <div class="row">
+          <label>Button Input Mode</label>
+          <select id="button_mode" onchange="rebuildButtonPinOptions()">
+            <option value="gpio">Mechanical Pushbuttons (Active-Low to GND, INPUT_PULLUP)</option>
+            <option value="touch">Capacitive Touch Pins (ESP32 Native touchRead, 0 Resistors)</option>
+          </select>
+        </div>
         <div class="grid2">
           <div class="row">
-            <label>Button 1 GPIO (Active-Low to GND)</label>
+            <label id="btn1_gpio_lbl">Button 1 GPIO</label>
             <select id="btn1_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
           </div>
           <div class="row">
@@ -417,20 +424,34 @@ const BTN_PIN_OPTS = [
   [-1, 'Unused'], [4, 'GPIO 4'], [16, 'GPIO 16'], [17, 'GPIO 17'],
   [18, 'GPIO 18'], [19, 'GPIO 19'], [23, 'GPIO 23'], [33, 'GPIO 33']
 ];
+const TOUCH_PIN_OPTS = [
+  [-1, 'Unused'], [4, 'GPIO 4 (T0)'], [12, 'GPIO 12 (T5)'],
+  [32, 'GPIO 32 (T9)'], [33, 'GPIO 33 (T8)']
+];
 const BTN_GPIO_IDS = ['btn1_gpio','btn2_gpio','btn3_gpio','btn4_gpio'];
 const fields = ['device_name','hostname','locale','flip_display','sensor_type','wifi_ssid','wifi_password',
                 'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct',
-                'btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
+                'button_mode','btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
 
-BTN_GPIO_IDS.forEach(id => {
-  const sel = document.getElementById(id);
-  BTN_PIN_OPTS.forEach(([val, lbl]) => {
-    const o = document.createElement('option');
-    o.value = String(val);
-    o.textContent = lbl;
-    sel.appendChild(o);
+function rebuildButtonPinOptions(preserveValues) {
+  const mode = document.getElementById('button_mode').value;
+  const opts = (mode === 'touch') ? TOUCH_PIN_OPTS : BTN_PIN_OPTS;
+  const validVals = new Set(opts.map(([v]) => String(v)));
+  BTN_GPIO_IDS.forEach((id, idx) => {
+    const sel = document.getElementById(id);
+    const prev = preserveValues ? preserveValues[idx] : sel.value;
+    sel.innerHTML = '';
+    opts.forEach(([val, lbl]) => {
+      const o = document.createElement('option');
+      o.value = String(val);
+      o.textContent = lbl;
+      sel.appendChild(o);
+    });
+    sel.value = validVals.has(String(prev)) ? String(prev) : '-1';
   });
-});
+  syncButtonPinOptions();
+}
+rebuildButtonPinOptions();
 
 function syncButtonPinOptions() {
   const chosen = BTN_GPIO_IDS.map(id => document.getElementById(id).value);
@@ -480,6 +501,10 @@ async function loadConfig() {
   try {
     const r = await fetch('/api/config');
     const d = await r.json();
+    if (d.config && d.config.button_mode !== undefined) {
+      document.getElementById('button_mode').value = String(d.config.button_mode);
+    }
+    rebuildButtonPinOptions(BTN_GPIO_IDS.map(k => d.config ? d.config[k] : -1));
     fields.forEach(k => {
       const el = document.getElementById(k);
       if (el && d.config[k] !== undefined) el.value = String(d.config[k]);

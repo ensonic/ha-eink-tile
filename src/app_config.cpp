@@ -19,10 +19,25 @@ static void safeCopyStr(char* dst, size_t dstSize, const char* src) {
     dst[dstSize - 1] = '\0';
 }
 
-bool isAllowedButtonGpio(int pin) {
+bool isAllowedButtonGpio(int pin, bool touchMode) {
     if (pin == -1) return true;
-    for (size_t i = 0; i < sizeof(kAllowedButtonPins) / sizeof(kAllowedButtonPins[0]); i++) {
-        if (kAllowedButtonPins[i] == pin) return true;
+    const int8_t* list = touchMode ? kAllowedTouchPins : kAllowedButtonPins;
+    size_t count = touchMode
+        ? (sizeof(kAllowedTouchPins) / sizeof(kAllowedTouchPins[0]))
+        : (sizeof(kAllowedButtonPins) / sizeof(kAllowedButtonPins[0]));
+    for (size_t i = 0; i < count; i++) {
+        if (list[i] == pin) return true;
+    }
+    return false;
+}
+
+bool isTouchButtonMode() {
+    return strcmp(gAppConfig.buttonMode, "touch") == 0;
+}
+
+bool isButtonUsingGpio(int pin) {
+    for (int i = 0; i < MAX_BUTTONS; i++) {
+        if (gAppConfig.buttonGpio[i] == pin) return true;
     }
     return false;
 }
@@ -46,6 +61,7 @@ void setDefaultAppConfig() {
     safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), "");
     gAppConfig.tempOffsetC    = 0.0f;
     gAppConfig.humidOffsetPct = 0.0f;
+    safeCopyStr(gAppConfig.buttonMode, sizeof(gAppConfig.buttonMode), "gpio");
     for (int i = 0; i < MAX_BUTTONS; i++) {
         gAppConfig.buttonGpio[i] = -1;
         defaultButtonName(i, gAppConfig.buttonName[i], sizeof(gAppConfig.buttonName[i]));
@@ -110,6 +126,13 @@ void loadAppConfig() {
         int16_t p100 = sPrefs.getShort("hum_p100", 0);
         gAppConfig.humidOffsetPct = (float)p100 / 100.0f;
     }
+    if (sPrefs.isKey("btn_mode")) {
+        String s = sPrefs.getString("btn_mode", "gpio");
+        if (s == "touch" || s == "gpio") {
+            safeCopyStr(gAppConfig.buttonMode, sizeof(gAppConfig.buttonMode), s.c_str());
+        }
+    }
+    bool touchMode = isTouchButtonMode();
     for (int i = 0; i < MAX_BUTTONS; i++) {
         char pinKey[12], nameKey[12];
         snprintf(pinKey,  sizeof(pinKey),  "btn%d_pin",  i + 1);
@@ -122,7 +145,7 @@ void loadAppConfig() {
                     if (gAppConfig.buttonGpio[j] == pin) dup = true;
                 }
             }
-            gAppConfig.buttonGpio[i] = (isAllowedButtonGpio(pin) && !dup) ? (int8_t)pin : -1;
+            gAppConfig.buttonGpio[i] = (isAllowedButtonGpio(pin, touchMode) && !dup) ? (int8_t)pin : -1;
         }
         if (sPrefs.isKey(nameKey)) {
             String s = sPrefs.getString(nameKey, "");
@@ -135,7 +158,7 @@ void loadAppConfig() {
 
     sPrefs.end();
 
-    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%), btns=(%d,%d,%d,%d)\r\n",
+    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%), btn_mode='%s', btns=(%d,%d,%d,%d)\r\n",
                   gAppConfig.deviceName,
                   gAppConfig.hostname,
                   gAppConfig.locale,
@@ -145,6 +168,7 @@ void loadAppConfig() {
                   (unsigned)gAppConfig.mqttPort,
                   gAppConfig.tempOffsetC,
                   gAppConfig.humidOffsetPct,
+                  gAppConfig.buttonMode,
                   (int)gAppConfig.buttonGpio[0],
                   (int)gAppConfig.buttonGpio[1],
                   (int)gAppConfig.buttonGpio[2],
@@ -170,6 +194,7 @@ void saveAppConfig() {
     sPrefs.putString("mqtt_pass", gAppConfig.mqttPassword);
     sPrefs.putShort("temp_c100",  (int16_t)lroundf(gAppConfig.tempOffsetC * 100.0f));
     sPrefs.putShort("hum_p100",   (int16_t)lroundf(gAppConfig.humidOffsetPct * 100.0f));
+    sPrefs.putString("btn_mode",  gAppConfig.buttonMode);
     for (int i = 0; i < MAX_BUTTONS; i++) {
         char pinKey[12], nameKey[12];
         snprintf(pinKey,  sizeof(pinKey),  "btn%d_pin",  i + 1);
@@ -209,6 +234,7 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     }
     obj["temp_offset_c"]    = serialized(String(gAppConfig.tempOffsetC, 2));
     obj["humid_offset_pct"] = serialized(String(gAppConfig.humidOffsetPct, 2));
+    obj["button_mode"]      = gAppConfig.buttonMode;
     for (int i = 0; i < MAX_BUTTONS; i++) {
         char gpioKey[12], nameKey[12];
         snprintf(gpioKey, sizeof(gpioKey), "btn%d_gpio", i + 1);
@@ -227,6 +253,21 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
     bool anyChanged = false;
     if (outError) *outError = "";
 
+    // Resolve target button_mode first so GPIO validation uses the matching allowlist
+    char proposedMode[8];
+    safeCopyStr(proposedMode, sizeof(proposedMode), gAppConfig.buttonMode);
+    if (!obj["button_mode"].isNull()) {
+        const char* v = obj["button_mode"].as<const char*>();
+        if (!v || (strcmp(v, "gpio") != 0 && strcmp(v, "touch") != 0)) {
+            if (outError) {
+                *outError = String("Invalid button_mode (expected 'gpio' or 'touch')");
+            }
+            return false;
+        }
+        safeCopyStr(proposedMode, sizeof(proposedMode), v);
+    }
+    bool proposedTouchMode = (strcmp(proposedMode, "touch") == 0);
+
     // Validate button GPIOs first (allowlist + no duplicates) before mutating any state
     int8_t proposedPins[MAX_BUTTONS];
     for (int i = 0; i < MAX_BUTTONS; i++) {
@@ -235,13 +276,17 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
         snprintf(gpioKey, sizeof(gpioKey), "btn%d_gpio", i + 1);
         if (!obj[gpioKey].isNull()) {
             int pin = obj[gpioKey].as<int>();
-            if (!isAllowedButtonGpio(pin)) {
+            if (!isAllowedButtonGpio(pin, proposedTouchMode)) {
                 if (outError) {
-                    *outError = String("Invalid GPIO ") + pin + " for Button " + (i + 1);
+                    *outError = String("Invalid GPIO ") + pin + " for Button " + (i + 1) +
+                                " in '" + proposedMode + "' mode";
                 }
                 return false;
             }
             proposedPins[i] = (int8_t)pin;
+        } else if (!isAllowedButtonGpio(proposedPins[i], proposedTouchMode)) {
+            // Auto-clear previously saved pin that is incompatible with newly selected mode
+            proposedPins[i] = -1;
         }
     }
     for (int i = 0; i < MAX_BUTTONS; i++) {
@@ -359,6 +404,11 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
             gAppConfig.humidOffsetPct = f;
             anyChanged = true;
         }
+    }
+
+    if (strcmp(proposedMode, gAppConfig.buttonMode) != 0) {
+        safeCopyStr(gAppConfig.buttonMode, sizeof(gAppConfig.buttonMode), proposedMode);
+        anyChanged = true;
     }
 
     for (int i = 0; i < MAX_BUTTONS; i++) {
