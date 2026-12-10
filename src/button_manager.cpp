@@ -27,12 +27,12 @@ uint16_t ButtonManager::readTouchMedian3(int8_t pin) {
 }
 
 float ButtonManager::touchPressThreshold(float baseline) {
-    float drop = fmaxf(8.0f, baseline * 0.22f);
+    float drop = fmaxf(10.0f, baseline * 0.36f);
     return fmaxf(1.0f, baseline - drop);
 }
 
 float ButtonManager::touchReleaseThreshold(float baseline) {
-    float drop = fmaxf(5.0f, baseline * 0.14f);
+    float drop = fmaxf(6.0f, baseline * 0.22f);
     return fmaxf(1.0f, baseline - drop);
 }
 
@@ -57,6 +57,23 @@ void ButtonManager::configure(const int8_t pins[MAX_BUTTONS], ButtonInputMode mo
     _mode = mode;
     uint32_t now = millis();
 
+    // Pass 1 (TOUCH): enable ALL touch channels first so mutual driven-guard coupling settles
+    // before calibrating any baseline (e.g. adjacent GPIO 32 & 33 jump from ~79 to ~108 once both are active).
+    if (_mode == BTN_MODE_TOUCH) {
+        bool anyTouch = false;
+        for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
+            int8_t pin = pins[i];
+            if (pin < 0) continue;
+            pinMode(pin, INPUT);
+            (void)touchRead(pin);
+            anyTouch = true;
+        }
+        if (anyTouch) {
+            delay(40);
+        }
+    }
+
+    // Pass 2: reset state and calibrate baselines (TOUCH) or configure pull-ups (GPIO)
     for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
         int8_t pin = pins[i];
         _buttons[i].pin             = pin;
@@ -75,10 +92,6 @@ void ButtonManager::configure(const int8_t pins[MAX_BUTTONS], ButtonInputMode mo
         }
 
         if (_mode == BTN_MODE_TOUCH) {
-            // Ensure no internal pull-up is active on the capacitive sense pin
-            pinMode(pin, INPUT);
-            delay(2);
-
             // Calibrate untouched baseline from 16 samples (trimmed mean of middle 8)
             uint16_t samples[16];
             for (int s = 0; s < 16; s++) {
@@ -130,6 +143,37 @@ void ButtonManager::loop(bool pauseTouch) {
 
     uint32_t now = millis();
 
+    // In TOUCH mode, sweep all active channels together every kTouchPollIntervalMs so we can
+    // reject sympathetic capacitive crosstalk on adjacent wires (e.g. GPIO 32 <-> 33).
+    float touchDropFrac[MAX_BUTTONS] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float maxTouchDropFrac = 0.0f;
+    bool polledTouch = false;
+
+    if (_mode == BTN_MODE_TOUCH) {
+        static uint32_t s_lastSweepMs = 0;
+        if ((now - s_lastSweepMs) < kTouchPollIntervalMs) {
+            return;
+        }
+        s_lastSweepMs = now;
+        polledTouch = true;
+
+        for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
+            ButtonState& b = _buttons[i];
+            if (b.pin < 0) continue;
+            b.lastTouchPollMs = now;
+            uint16_t val = readTouchMedian3(b.pin);
+            b.lastTouchRaw = val;
+            if (b.touchBaseline >= 10.0f) {
+                float dropFrac = (b.touchBaseline - (float)val) / b.touchBaseline;
+                if (dropFrac < 0.0f) dropFrac = 0.0f;
+                touchDropFrac[i] = dropFrac;
+                if (dropFrac > maxTouchDropFrac) {
+                    maxTouchDropFrac = dropFrac;
+                }
+            }
+        }
+    }
+
     for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
         ButtonState& b = _buttons[i];
         if (b.pin < 0) continue;
@@ -137,30 +181,24 @@ void ButtonManager::loop(bool pauseTouch) {
         bool rawPressed = b.lastRawPressed;
 
         if (_mode == BTN_MODE_TOUCH) {
-            if ((now - b.lastTouchPollMs) < kTouchPollIntervalMs) {
-                continue;
-            }
-            b.lastTouchPollMs = now;
-
-            uint16_t val = readTouchMedian3(b.pin);
-            b.lastTouchRaw = val;
-
-            // Ignore invalid zero-baseline channels (e.g. hardware-loaded pin)
-            if (b.touchBaseline < 10.0f) {
+            if (!polledTouch || b.touchBaseline < 10.0f) {
                 continue;
             }
 
+            uint16_t val     = b.lastTouchRaw;
             float pressThr   = touchPressThreshold(b.touchBaseline);
             float releaseThr = touchReleaseThreshold(b.touchBaseline);
+            // Suppress sympathetic adjacent-wire crosstalk when another channel has a much stronger touch drop
+            bool isCrosstalk = (maxTouchDropFrac >= 0.40f) && (touchDropFrac[i] < maxTouchDropFrac * 0.65f);
 
             if (!b.lastRawPressed) {
-                rawPressed = ((float)val <= pressThr);
+                rawPressed = !isCrosstalk && ((float)val <= pressThr);
             } else {
-                rawPressed = ((float)val < releaseThr);
+                rawPressed = !isCrosstalk && ((float)val < releaseThr);
             }
 
             // Slow auto-baseline tracking when idle & near baseline (compensates temp/humidity drift)
-            if (!rawPressed && !b.stablePressed &&
+            if (!rawPressed && !b.stablePressed && maxTouchDropFrac < 0.15f &&
                 (now - b.lastBaselineMs) >= kTouchBaselineIntervalMs) {
                 b.lastBaselineMs = now;
                 float maxDrift = fmaxf(6.0f, b.touchBaseline * 0.12f);
@@ -184,14 +222,34 @@ void ButtonManager::loop(bool pauseTouch) {
                     b.pressedSinceMs = now;
                     b.longPressFired = false;
                     if (_mode == BTN_MODE_TOUCH) {
-                        Serial.printf("[BTN] Touch Button %u (GPIO %d) DOWN (raw=%u, base=%.1f)\r\n",
+                        Serial.printf("[BTN] Touch Button %u (GPIO %d) DOWN (raw=%u, base=%.1f) | all:",
                                       (unsigned)(i + 1), (int)b.pin, (unsigned)b.lastTouchRaw, b.touchBaseline);
+                        for (uint8_t j = 0; j < MAX_BUTTONS; j++) {
+                            if (_buttons[j].pin < 0) continue;
+                            float deltaPct = (_buttons[j].touchBaseline > 1.0f)
+                                ? 100.0f * ((float)_buttons[j].lastTouchRaw - _buttons[j].touchBaseline) / _buttons[j].touchBaseline
+                                : 0.0f;
+                            Serial.printf(" B%u(%d)=%u/%.0f(%+.0f%%)",
+                                          (unsigned)(j + 1), (int)_buttons[j].pin,
+                                          (unsigned)_buttons[j].lastTouchRaw, _buttons[j].touchBaseline, deltaPct);
+                        }
+                        Serial.println();
                     }
                 } else {
                     if (_mode == BTN_MODE_TOUCH) {
-                        Serial.printf("[BTN] Touch Button %u (GPIO %d) UP (raw=%u, base=%.1f, held=%lums)\r\n",
+                        Serial.printf("[BTN] Touch Button %u (GPIO %d) UP (raw=%u, base=%.1f, held=%lums) | all:",
                                       (unsigned)(i + 1), (int)b.pin, (unsigned)b.lastTouchRaw,
                                       b.touchBaseline, (unsigned long)(now - b.pressedSinceMs));
+                        for (uint8_t j = 0; j < MAX_BUTTONS; j++) {
+                            if (_buttons[j].pin < 0) continue;
+                            float deltaPct = (_buttons[j].touchBaseline > 1.0f)
+                                ? 100.0f * ((float)_buttons[j].lastTouchRaw - _buttons[j].touchBaseline) / _buttons[j].touchBaseline
+                                : 0.0f;
+                            Serial.printf(" B%u(%d)=%u/%.0f(%+.0f%%)",
+                                          (unsigned)(j + 1), (int)_buttons[j].pin,
+                                          (unsigned)_buttons[j].lastTouchRaw, _buttons[j].touchBaseline, deltaPct);
+                        }
+                        Serial.println();
                     }
                     // Released: emit short_press immediately if long_press hasn't fired
                     if (!b.longPressFired && _onEvent) {
