@@ -461,16 +461,17 @@ module back_shell() {
 // - Asymmetric front-edge corner cradles (+X strictly < 1.8 mm clear of yellow header base; -X 2.5 mm inside 4.0 mm clear ends)
 // - Zero middle ribs crossing the -X chip zone
 module esp_clips() {
-    slot_x0      = esp_pcb_x0 - clearance * 0.5;
-    slot_x1      = esp_pcb_x1 + clearance * 0.5;
+    // Widened PCB slot: -0.25 mm on -X (PETG tolerance) & +0.75 mm on +X (clears ~0.5 mm header-pin legs on every 2nd pin)
+    slot_x0      = esp_pcb_x0 - 0.25;
+    slot_x1      = esp_pcb_x1 + 0.75;
     cradle_w     = 1.4;
     cradle_x0    = slot_x0 - cradle_w;
     cradle_x1    = slot_x1 + cradle_w;
     clip_x0      = wall - 0.2;
     cheek_t      = 1.6;
     front_z      = esp_z0 + esp_d;
-    y_bot_edge   = esp_y0 - 0.15;
-    y_top_edge   = esp_y0 + esp_h + 0.15;
+    y_bot_edge   = esp_y0 - 0.20;
+    y_top_edge   = esp_y0 + esp_h + 0.25;
     back_rail_h  = 1.8; // Strictly inside the 2.0 mm bare PCB border before the yellow header plastic base
     back_tab_y   = 3.5; // Strictly inside the 4.0 mm clear outer margins on the -X chip side
     corner_y_neg = 2.5; // -X front cradle overlap (well inside 4.0 mm clear outer margins)
