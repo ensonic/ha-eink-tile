@@ -12,11 +12,11 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 - 🎨 **2-Pass Anti-Aliased E-Paper Rendering:**
   - Flicker-free fast differential B/W updates (`~1.1 s`) every minute while preserving the Red titlebar, paired with an automatic hourly full 3-color One-Time Programmable (OTP) factory-waveform refresh (`~17.4 s`).
   - Custom 2-pass waveform Look-Up Tables (LUTs) for 4-level Grayscale and Shades-of-Red anti-aliasing using pre-rasterized 2-bit `Roboto` fonts ([`include/roboto_2bpp.h`](include/roboto_2bpp.h), generated via [`scripts/gen_fonts.py`](scripts/gen_fonts.py)).
-- 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons, and custom status text pushed from Home Assistant.
+- 🌍 **Localized Dashboard (`de` / `en`):** Date, clock, temperature, humidity, comfort-zone smiley, Wi-Fi & Home Assistant status icons (turning **Red** when disconnected), and custom status text pushed from Home Assistant.
 - 🌡️ **Multi-Sensor Auto-Detection & Fallback:** Automatically probes **`SHT40`/`SHT41`/`SHT45`** (I²C on `GPIO 21`/`22`) → **`AM2303`/`DHT22`** (`GPIO 32`) → the e-paper panel's built-in `UC8151`-family COG silicon temperature sensor (`0.5 °C` resolution, displaying `N/A` for humidity and omitting the comfort smiley). Can also be pinned manually in the Web UI or via `--sensor-type`.
 - 🏠 **Home Assistant MQTT Auto-Discovery:** Automatically registers Temperature, Humidity, Wi-Fi RSSI, Display Refresh button, Display Status Text entity, configurable Pushbuttons (`event` entities + `device_automation` short/long-press triggers), and a clickable **Visit** (`configuration_url`) link to the on-device Web UI.
 - 🔘 **Up to 4 Optional Buttons (Mechanical or Capacitive Touch):** Configurable via Web UI or CLI (`--button-mode gpio|touch`, with duplicate-pin protection), supporting either active-low pushbuttons (`INPUT_PULLUP` on `4, 16, 17, 18, 19, 23, 33`) or zero-resistor ESP32 native capacitive touch pads/split-pins (`touchRead()` on `4, 12, 32, 33` with auto-calibrating baseline drift tracking), emitting debounced `short_press` and `long_press` (`≥ 600 ms`) MQTT events.
-- 🔐 **Zero Hardcoded Secrets:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and can be managed via Web UI, First-Time SoftAP, USB Serial, or `esptool.py`.
+- 🔐 **Zero Hardcoded Secrets & Web OTA:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and survive firmware updates via Web UI OTA (`v1.2.0+`), PlatformIO, or `esptool.py`.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
 
 ## Hardware
@@ -65,11 +65,36 @@ Select the input mode in the Web UI (`Buttons` card) or via `--button-mode gpio|
 
 ## Building & Flashing
 
-Built with [PlatformIO](https://platformio.org/):
+Built with [PlatformIO](https://platformio.org/). All three flashing methods preserve your NVS configuration at `0x9000`:
 
+### 1. Build & Flash via PlatformIO (USB)
 ```bash
+# Build only -> produces .pio/build/esp32dev/firmware.bin
+pio run
+
+# Build and upload over USB (/dev/ttyACM0)
 pio run -t upload
 ```
+
+### 2. Over-the-Air (OTA) Update via Web UI or `curl` (`v1.2.0+`)
+Once a tile is running `v1.2.0` or newer, future updates require no USB cable:
+- **Browser:** Open `http://<device-ip>/` (or `http://<hostname>.local/`), scroll to **Firmware Update (OTA)**, select `.pio/build/esp32dev/firmware.bin`, and click **Upload Firmware**.
+- **CLI (`curl`):**
+  ```bash
+  curl -F "firmware=@.pio/build/esp32dev/firmware.bin" http://<device-ip>/api/ota
+  ```
+
+### 3. Flash Pre-Built `firmware.bin` via `esptool.py` (Another Computer, No PlatformIO)
+To upgrade an already-flashed tile from another machine that only has `esptool.py` (no PlatformIO toolchain needed), copy `.pio/build/esp32dev/firmware.bin` and flash it directly to `app0` (`0x10000`):
+
+```bash
+# Flash firmware.bin to app0 (preserves bootloader, partition table, and NVS at 0x9000)
+esptool.py --chip esp32 --port /dev/ttyACM0 --baud 460800 \
+  write_flash -z --flash_mode dio --flash_freq 40m --flash_size 4MB \
+  0x10000 firmware.bin
+```
+
+*(If the board previously booted an OTA update from `app1`, first reset `otadata` so the bootloader selects `app0` without touching NVS: `esptool.py --chip esp32 --port /dev/ttyACM0 erase_region 0xe000 0x2000`. Note: brand-new blank ESP32 boards should be flashed once with `pio run -t upload` so the bootloader at `0x1000` and partition table at `0x8000` are installed.)*
 
 ## Configuration & Provisioning
 

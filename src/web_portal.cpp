@@ -1,5 +1,6 @@
 #include "web_portal.h"
 #include <ArduinoJson.h>
+#include <Update.h>
 
 static const uint16_t kDnsPort = 53;
 static const IPAddress kApIp(192, 168, 4, 1);
@@ -247,6 +248,31 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     border-left: 3px solid var(--red);
   }
   #msg:empty { display: none; }
+  .ota-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ota-row input[type="file"] { flex: 1 1 220px; padding: 5px 8px; }
+  .ota-bar {
+    width: 100%;
+    height: 10px;
+    background: var(--paper);
+    border: 1px solid var(--gray-md);
+    border-radius: 2px;
+    margin-top: 8px;
+    overflow: hidden;
+    display: none;
+  }
+  .ota-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--red);
+    transition: width 0.12s linear;
+  }
+  #otaMsg {
+    margin-top: 6px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--gray-dk);
+  }
+  #otaMsg:empty { display: none; }
 </style>
 </head>
 <body>
@@ -426,6 +452,19 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <button type="button" class="red" onclick="rebootDevice()">Reboot ESP32</button>
       </div>
       <div id="msg"></div>
+
+      <div class="card" style="margin-top:12px;margin-bottom:0;">
+        <h2>Firmware Update (OTA)</h2>
+        <div class="row">
+          <label>Select compiled <code>firmware.bin</code> (<span id="otaCurVer">v--</span> &mdash; preserves NVS settings)</label>
+          <div class="ota-row">
+            <input type="file" id="ota_file" accept=".bin,application/octet-stream">
+            <button type="button" id="otaBtn" class="sec" onclick="uploadOta()">Upload Firmware</button>
+          </div>
+          <div class="ota-bar" id="otaBar"><div class="ota-fill" id="otaFill"></div></div>
+          <div id="otaMsg"></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -529,6 +568,7 @@ function updateStatus(d) {
   const s = d.status || {};
   if (s.fw_version) {
     document.getElementById('hdrVer').textContent = `v${s.fw_version}`;
+    document.getElementById('otaCurVer').textContent = `current: v${s.fw_version}`;
   }
   const src = (s.sensor_source && s.sensor_source !== 'None')
     ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>`
@@ -608,6 +648,74 @@ async function rebootDevice() {
   document.getElementById('msg').textContent = 'Rebooting...';
 }
 
+function uploadOta() {
+  const inp = document.getElementById('ota_file');
+  const msg = document.getElementById('otaMsg');
+  const bar = document.getElementById('otaBar');
+  const fill = document.getElementById('otaFill');
+  const btn = document.getElementById('otaBtn');
+  if (!inp.files || inp.files.length === 0) {
+    msg.textContent = 'Please select a firmware.bin file first.';
+    return;
+  }
+  const file = inp.files[0];
+  if (!file.name.toLowerCase().endsWith('.bin')) {
+    if (!confirm(`"${file.name}" does not end with .bin. Upload anyway?`)) return;
+  }
+  if (!confirm(`Flash "${file.name}" (${(file.size / 1024).toFixed(0)} KB) and reboot?`)) return;
+
+  btn.disabled = true;
+  bar.style.display = 'block';
+  fill.style.width = '0%';
+  msg.textContent = 'Uploading firmware... 0%';
+
+  const fd = new FormData();
+  fd.append('firmware', file, file.name);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota', true);
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) {
+      const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+      fill.style.width = `${pct}%`;
+      msg.textContent = pct < 100 ? `Uploading firmware... ${pct}%` : 'Verifying & flashing...';
+    }
+  };
+  xhr.onload = () => {
+    let d = {};
+    try { d = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 200 && d.ok) {
+      fill.style.width = '100%';
+      msg.textContent = d.message || 'Firmware updated! Rebooting...';
+      setTimeout(waitForReboot, 3000);
+    } else {
+      btn.disabled = false;
+      msg.textContent = `OTA failed: ${d.error || xhr.statusText || 'Unknown error'}`;
+    }
+  };
+  xhr.onerror = () => {
+    btn.disabled = false;
+    msg.textContent = 'OTA upload failed (network error).';
+  };
+  xhr.send(fd);
+}
+
+async function waitForReboot() {
+  const msg = document.getElementById('otaMsg');
+  for (let i = 0; i < 20; i++) {
+    try {
+      const r = await fetch('/api/config', {cache: 'no-store'});
+      if (r.ok) {
+        location.reload();
+        return;
+      }
+    } catch (e) {}
+    msg.textContent = `Waiting for device to come back online... (${i + 1}s)`;
+    await new Promise(res => setTimeout(res, 1500));
+  }
+  msg.textContent = 'Device rebooted — please reload this page manually.';
+}
+
 loadConfig();
 </script>
 </body>
@@ -616,6 +724,8 @@ loadConfig();
 WebPortal::WebPortal()
     : _server(80),
       _apActive(false),
+      _otaInProgress(false),
+      _otaCheckedMagic(false),
       _liveTempC(NAN),
       _liveTempValid(false),
       _liveHumidPct(NAN),
@@ -648,6 +758,9 @@ void WebPortal::begin(ConfigUpdatedCallback onConfigUpdated,
     _server.on("/api/scan",    HTTP_GET,  [this]() { handleScanWifi(); });
     _server.on("/api/refresh", HTTP_POST, [this]() { handlePostRefresh(); });
     _server.on("/api/reboot",  HTTP_POST, [this]() { handlePostReboot(); });
+    _server.on("/api/ota",     HTTP_POST,
+               [this]() { handlePostOtaComplete(); },
+               [this]() { handlePostOtaUpload(); });
 
     // Captive portal probe endpoints for Android, iOS/macOS, and Windows
     _server.on("/generate_204",        HTTP_GET, [this]() { handleCaptiveRedirect(); });
@@ -833,4 +946,74 @@ void WebPortal::handlePostReboot() {
     _server.send(200, "application/json", "{\"ok\":true}");
     delay(200);
     ESP.restart();
+}
+
+void WebPortal::handlePostOtaUpload() {
+    HTTPUpload& upload = _server.upload();
+
+    if (upload.status == UPLOAD_FILE_START) {
+        _otaInProgress   = true;
+        _otaCheckedMagic = false;
+        _otaError        = "";
+        Serial.printf("[OTA] Receiving firmware upload: %s\r\n", upload.filename.c_str());
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+            _otaError = Update.errorString();
+            Serial.printf("[OTA] Update.begin failed: %s\r\n", _otaError.c_str());
+        }
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+        if (_otaError.length() > 0) return;
+        if (!_otaCheckedMagic && upload.currentSize > 0) {
+            _otaCheckedMagic = true;
+            if (upload.buf[0] != 0xE9) {
+                _otaError = "Invalid ESP32 firmware image (missing 0xE9 magic byte)";
+                Serial.printf("[OTA] Rejected upload: %s\r\n", _otaError.c_str());
+                Update.abort();
+                return;
+            }
+        }
+        size_t written = Update.write(upload.buf, upload.currentSize);
+        if (written != upload.currentSize) {
+            _otaError = Update.errorString();
+            Serial.printf("[OTA] Update.write failed (%u/%u): %s\r\n",
+                          (unsigned)written, (unsigned)upload.currentSize, _otaError.c_str());
+            Update.abort();
+        }
+    } else if (upload.status == UPLOAD_FILE_END) {
+        if (_otaError.length() == 0) {
+            if (!Update.end(true)) {
+                _otaError = Update.errorString();
+                Serial.printf("[OTA] Update.end failed: %s\r\n", _otaError.c_str());
+            } else {
+                Serial.printf("[OTA] Firmware upload complete (%u bytes)!\r\n",
+                              (unsigned)upload.totalSize);
+            }
+        }
+        _otaInProgress = false;
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        Update.abort();
+        _otaInProgress = false;
+        _otaError      = "Upload aborted";
+        Serial.println("[OTA] Upload aborted by client.");
+    }
+}
+
+void WebPortal::handlePostOtaComplete() {
+    _otaInProgress = false;
+    if (_otaError.length() == 0 && Update.isFinished() && !Update.hasError()) {
+        _server.sendHeader("Connection", "close");
+        _server.send(200, "application/json",
+                     "{\"ok\":true,\"message\":\"Firmware updated! Rebooting...\"}");
+        delay(300);
+        ESP.restart();
+    } else {
+        String errMsg = (_otaError.length() > 0) ? _otaError : String(Update.errorString());
+        if (errMsg.length() == 0) errMsg = "No firmware data received";
+        JsonDocument doc;
+        doc["ok"]    = false;
+        doc["error"] = errMsg;
+        String out;
+        serializeJson(doc, out);
+        _server.sendHeader("Connection", "close");
+        _server.send(400, "application/json", out);
+    }
 }

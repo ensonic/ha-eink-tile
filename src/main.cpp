@@ -185,7 +185,7 @@ void loop() {
 
     // 1. Drive non-blocking e-paper state machine, buttons, Web Portal & Serial CLI
     epd.loop();
-    buttons.loop(epd.isBusy());
+    buttons.loop(epd.isBusy() || webPortal.isOtaInProgress());
     webPortal.loop();
     pollSerialConfigCommands(onConfigUpdated);
 

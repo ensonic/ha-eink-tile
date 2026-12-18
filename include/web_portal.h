@@ -22,6 +22,7 @@ public:
     void stopApMode();
 
     bool isApActive() const { return _apActive; }
+    bool isOtaInProgress() const { return _otaInProgress; }
     const String& apSsid() const { return _apSsid; }
 
     void updateLiveMetrics(float tempC,
@@ -39,6 +40,9 @@ private:
 
     bool _apActive;
     String _apSsid;
+    bool _otaInProgress;
+    bool _otaCheckedMagic;
+    String _otaError;
 
     float _liveTempC;
     bool _liveTempValid;
@@ -57,5 +61,7 @@ private:
     void handleScanWifi();
     void handlePostRefresh();
     void handlePostReboot();
+    void handlePostOtaUpload();
+    void handlePostOtaComplete();
     void handleCaptiveRedirect();
 };
