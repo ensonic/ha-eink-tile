@@ -321,9 +321,33 @@ static void drawSmiley(EpdE2266JS0C1& epd, int cx, int cy, int r, SmileyMood moo
     }
 }
 
+// Debounce delays for connectivity red-icon transitions so brief blips don't trigger 22s full refreshes
+static constexpr uint32_t kConnErrorDebounceMs   = 15000UL;
+static constexpr uint32_t kConnRecoverDebounceMs = 3000UL;
+
+static bool resolveDebouncedError(bool rawErr,
+                                  bool lastDispErr,
+                                  uint32_t& pendingSinceMs,
+                                  uint32_t now,
+                                  bool immediate) {
+    if (immediate || rawErr == lastDispErr) {
+        pendingSinceMs = 0;
+        return rawErr;
+    }
+    if (pendingSinceMs == 0) {
+        pendingSinceMs = (now == 0) ? 1 : now;
+        return lastDispErr;
+    }
+    uint32_t needed = rawErr ? kConnErrorDebounceMs : kConnRecoverDebounceMs;
+    if ((now - pendingSinceMs) >= needed) {
+        return rawErr;
+    }
+    return lastDispErr;
+}
+
 // Draw a 17x15 Wi-Fi icon (dot + 3 concentric 90-degree upper arc segments)
-// centered horizontally at cx, with bottom of dot at bottomY, using sub-pixel Grayscale AA.
-static void drawWifiIcon(EpdE2266JS0C1& epd, int cx, int bottomY) {
+// centered horizontally at cx, with bottom of dot at bottomY, using sub-pixel Grayscale or Red AA.
+static void drawWifiIcon(EpdE2266JS0C1& epd, int cx, int bottomY, bool isRed = false) {
     // 1. Anti-aliased bottom dot centered at (cx, bottomY - 1.3f)
     const float dotCy = (float)bottomY - 1.3f;
     for (int dy = -4; dy <= 2; dy++) {
@@ -331,7 +355,7 @@ static void drawWifiIcon(EpdE2266JS0C1& epd, int cx, int bottomY) {
             int px = cx + dx;
             int py = bottomY + dy;
             float d = sqrtf((float)(dx * dx) + ((float)py - dotCy) * ((float)py - dotCy));
-            applyAaStrokeSample(epd, px, py, d, 1.25f, false);
+            applyAaStrokeSample(epd, px, py, d, 1.25f, isRed);
         }
     }
 
@@ -358,16 +382,16 @@ static void drawWifiIcon(EpdE2266JS0C1& epd, int cx, int bottomY) {
                     float ey = (float)dy - endY;
                     dist = sqrtf(ex * ex + ey * ey);
                 }
-                applyAaStrokeSample(epd, cx + dx, (bottomY - 1) + dy, dist, 0.62f, false);
+                applyAaStrokeSample(epd, cx + dx, (bottomY - 1) + dy, dist, 0.62f, isRed);
             }
         }
     }
 }
 
 // Draw a 17x16 Home Assistant logo (house with chimney + 3-node internal tree cutout)
-// with top-left corner at (x, y), including 4-level Grayscale AA on the 45-deg roof and tree branches.
-static void drawHomeAssistantIcon(EpdE2266JS0C1& epd, int x, int y) {
-    // 0 = White, 1 = Light Gray (TONE_GRAY_LIGHT), 2 = Dark Gray (TONE_GRAY_DARK), 3 = Solid Black
+// with top-left corner at (x, y), including 4-level Grayscale AA (Black) or Red-Shade AA (Red).
+static void drawHomeAssistantIcon(EpdE2266JS0C1& epd, int x, int y, bool isRed = false) {
+    // 0 = White, 1 = Light edge AA, 2 = Dark edge AA, 3 = Solid core
     static const char* const kHaMap[16] = {
         "       131       ", // Row 0: roof peak with AA shoulder
         "      13331 2331 ", // Row 1: roof + chimney top AA
@@ -388,22 +412,35 @@ static void drawHomeAssistantIcon(EpdE2266JS0C1& epd, int x, int y) {
     };
 
     GFXcanvas1& black = epd.blackCanvas();
+    GFXcanvas1& red   = epd.redCanvas();
     for (int row = 0; row < 16; row++) {
         const char* line = kHaMap[row];
         for (int col = 0; col < 17; col++) {
             char c = line[col];
             int px = x + col;
             int py = y + row;
-            if (c == '3') {
-                black.drawPixel(px, py, 1);
-                epd.setPixelTone(px, py, TONE_NONE);
-            } else if (c == '2') {
-                epd.drawGrayPixel(px, py, TONE_GRAY_DARK);
-            } else if (c == '1') {
-                epd.drawGrayPixel(px, py, TONE_GRAY_LIGHT);
+            if (!isRed) {
+                if (c == '3') {
+                    black.drawPixel(px, py, 1);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (c == '2') {
+                    epd.drawGrayPixel(px, py, TONE_GRAY_DARK);
+                } else if (c == '1') {
+                    epd.drawGrayPixel(px, py, TONE_GRAY_LIGHT);
+                } else {
+                    black.drawPixel(px, py, 0);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                }
             } else {
-                black.drawPixel(px, py, 0);
-                epd.setPixelTone(px, py, TONE_NONE);
+                if (c == '3' || c == '2') {
+                    red.drawPixel(px, py, 1);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (c == '1') {
+                    epd.drawRedShadePixel(px, py, TONE_RED_LIGHT);
+                } else {
+                    red.drawPixel(px, py, 0);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                }
             }
         }
     }
@@ -459,8 +496,13 @@ Dashboard::Dashboard(EpdE2266JS0C1& epd)
       _lastDispMinute(-1),
       _lastFullRefreshHour(-1),
       _lastDispMood(-1),
+      _lastDispWifiRed(false),
+      _lastDispMqttRed(false),
+      _wifiRedPendingMs(0),
+      _mqttRedPendingMs(0),
       _lastDispDate(""),
       _customStatusText("") {
+    _lastIpAddress[0] = '\0';
 }
 
 void Dashboard::requestRefresh(bool fullRefresh) {
@@ -559,48 +601,72 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     // ------------------------------------------------------------------------
     black.drawFastHLine(0, 122, EPD_WIDTH, 1);
 
+    if (data.wifiConnected && data.ipAddress[0] != '\0') {
+        snprintf(_lastIpAddress, sizeof(_lastIpAddress), "%s", data.ipAddress);
+    }
+
+    uint32_t nowMs   = millis();
+    bool immediate   = (_lastDisplayMs == 0) || _forceFullRefresh || !preferFastUpdate;
+    bool rawWifiRed  = !data.wifiConnected;
+    bool rawMqttRed  = !data.apActive && data.mqttConfigured && (!data.wifiConnected || !data.mqttConnected);
+    bool effWifiRed  = resolveDebouncedError(rawWifiRed, _lastDispWifiRed, _wifiRedPendingMs, nowMs, immediate);
+    bool effMqttRed  = resolveDebouncedError(rawMqttRed, _lastDispMqttRed, _mqttRedPendingMs, nowMs, immediate);
+    bool drawnWifiRed = false;
+    bool drawnMqttRed = false;
+
     if (_customStatusText.length() > 0) {
         drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, _customStatusText.c_str());
-    } else if (!data.wifiConnected && data.apActive) {
-        String apMsg = String("AP: ") + (data.apSsid ? data.apSsid : "") + " | 192.168.4.1";
-        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, apMsg.c_str());
+    } else if (effWifiRed && data.apActive) {
+        drawWifiIcon(_epd, 17, 143, true);
+        drawnWifiRed = true;
+        String apMsg = String(data.apSsid ? data.apSsid : "Setup AP") + " | 192.168.4.1";
+        drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, apMsg.c_str());
     } else if (!data.tempValid && !data.humidValid) {
         const char* msg = en ? "Sensor: no signal" : "Sensor: kein Signal";
         drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, msg);
-    } else if (data.wifiConnected) {
-        drawWifiIcon(_epd, 17, 143);
-        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, data.ipAddress);
-        if (data.mqttConnected) {
+    } else if (!effWifiRed) {
+        drawWifiIcon(_epd, 17, 143, false);
+        const char* ipStr = (data.ipAddress[0] != '\0') ? data.ipAddress : _lastIpAddress;
+        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, ipStr);
+        if (data.mqttConfigured) {
             curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
-            drawHomeAssistantIcon(_epd, curX, 128);
-            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "OK");
+            drawHomeAssistantIcon(_epd, curX, 128, effMqttRed);
+            drawnMqttRed = effMqttRed;
+            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, effMqttRed ? "off" : "OK");
         }
     } else {
-        String srcOk = String(data.sensorSourceName ? data.sensorSourceName : "Sensor") + " OK | ";
-        int wfX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, srcOk.c_str());
-        drawWifiIcon(_epd, wfX + 9, 143);
-        drawRobotoBlack(_epd, kRobotoMedium16, wfX + 22, 143, en ? "offline" : "getrennt");
+        drawWifiIcon(_epd, 17, 143, true);
+        drawnWifiRed = true;
+        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, en ? "offline" : "getrennt");
+        if (data.mqttConfigured) {
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
+            drawHomeAssistantIcon(_epd, curX, 128, true);
+            drawnMqttRed = true;
+            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "off");
+        }
     }
 
     // Decide between Full 3-color OTP refresh and Fast B/W differential refresh:
     // Run a Full 3-color refresh ONLY when:
     // - Boot / forced full refresh (_forceFullRefresh)
     // - On the hour (currentMinute == 0 and hour changed)
-    // - Red content actually changed (date string changed, or entering/leaving MOOD_SAD;
-    //   MOOD_HAPPY <-> MOOD_NEUTRAL transitions are pure B/W and use fast refresh!)
+    // - Red content actually changed (date string changed, entering/leaving MOOD_SAD,
+    //   or Wi-Fi / Home Assistant icon changing between Black and Red)
     bool dateChanged       = (dateStr != _lastDispDate);
     bool redMoodChanged    = (dispMood == MOOD_SAD) != (_lastDispMood == MOOD_SAD);
-    bool redContentChanged = dateChanged || redMoodChanged;
+    bool redStatusChanged  = (drawnWifiRed != _lastDispWifiRed) || (drawnMqttRed != _lastDispMqttRed);
+    bool redContentChanged = dateChanged || redMoodChanged || redStatusChanged;
     bool onTheHour         = (currentMinute == 0 && currentHour != -1 && currentHour != _lastFullRefreshHour);
     bool useFast           = preferFastUpdate && !_forceFullRefresh && !redContentChanged && !onTheHour;
 
     if (!useFast) {
-        Serial.printf("[Dashboard] FULL refresh reason: preferFast=%d forceFull=%d onTheHour=%d date=%d redMood=%d\r\n",
+        Serial.printf("[Dashboard] FULL refresh reason: preferFast=%d forceFull=%d onTheHour=%d date=%d redMood=%d redStatus=%d\r\n",
                       preferFastUpdate ? 1 : 0,
                       _forceFullRefresh ? 1 : 0,
                       onTheHour ? 1 : 0,
                       dateChanged ? 1 : 0,
-                      redMoodChanged ? 1 : 0);
+                      redMoodChanged ? 1 : 0,
+                      redStatusChanged ? 1 : 0);
     }
 
     int8_t panelTemp = (data.tempValid && !isnan(data.temperatureC))
@@ -612,6 +678,10 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
         _lastDispHumidPct = data.humidValid ? data.humidityPct  : NAN;
         _lastDispMinute   = currentMinute;
         _lastDispMood     = dispMood;
+        _lastDispWifiRed  = drawnWifiRed;
+        _lastDispMqttRed  = drawnMqttRed;
+        if (drawnWifiRed == rawWifiRed) _wifiRedPendingMs = 0;
+        if (drawnMqttRed == rawMqttRed) _mqttRedPendingMs = 0;
         _lastDispDate     = dateStr;
         _forceRefresh     = false;
         if (!useFast) {
@@ -624,9 +694,20 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
 void Dashboard::loop(const DashboardData& data) {
     if (_epd.isBusy()) return;
 
-    uint32_t sinceLastDisp = millis() - _lastDisplayMs;
+    uint32_t now           = millis();
+    uint32_t sinceLastDisp = now - _lastDisplayMs;
     bool shouldRefresh     = false;
     bool preferFastUpdate  = true;
+
+    // Track debounced connectivity icon transitions (15s to show red error, 3s to recover to black OK)
+    bool iconsVisible = (_customStatusText.length() == 0) &&
+                        (data.apActive || data.tempValid || data.humidValid);
+    bool rawWifiRed   = iconsVisible && !data.wifiConnected;
+    bool rawMqttRed   = iconsVisible && !data.apActive && data.mqttConfigured &&
+                        (!data.wifiConnected || !data.mqttConnected);
+    bool effWifiRed   = resolveDebouncedError(rawWifiRed, _lastDispWifiRed, _wifiRedPendingMs, now, false);
+    bool effMqttRed   = resolveDebouncedError(rawMqttRed, _lastDispMqttRed, _mqttRedPendingMs, now, false);
+    bool connIconChanged = (effWifiRed != _lastDispWifiRed) || (effMqttRed != _lastDispMqttRed);
 
     String d, t;
     int curHour = -1, curMin = -1;
@@ -635,6 +716,10 @@ void Dashboard::loop(const DashboardData& data) {
     if (_forceRefresh) {
         shouldRefresh    = true;
         preferFastUpdate = !_forceFullRefresh;
+    } else if (connIconChanged) {
+        // Connectivity error or recovery persisted past debounce: trigger full 3-color icon update
+        shouldRefresh    = true;
+        preferFastUpdate = false;
     } else if (_lastDispMinute == -1 && timeValid && curMin != -1) {
         // If NTP synced after the initial boot screen, refresh immediately
         shouldRefresh    = true;

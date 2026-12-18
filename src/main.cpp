@@ -37,6 +37,7 @@ static DashboardData buildDashboardData() {
     }
     data.apActive         = webPortal.isApActive();
     data.apSsid           = webPortal.apSsid().c_str();
+    data.mqttConfigured   = (strlen(gAppConfig.mqttHost) > 0);
     data.mqttConnected    = haMqtt.isConnected();
     data.locale           = gAppConfig.locale;
     return data;
