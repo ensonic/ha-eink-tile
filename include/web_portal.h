@@ -14,7 +14,9 @@ public:
 
     void begin(ConfigUpdatedCallback onConfigUpdated,
                ActionCallback onRefreshRequested,
-               bool startFallbackAp);
+               bool startFallbackAp,
+               ActionCallback onOtaCheckRequested = nullptr,
+               ActionCallback onOtaInstallRequested = nullptr);
 
     void loop();
 
@@ -33,6 +35,12 @@ public:
                            bool mqttConnected);
 
     void recordButtonEvent(const char* buttonName, const char* eventType);
+    void updateOtaStatus(const char* latestVersion,
+                         bool updateAvailable,
+                         const char* releaseUrl,
+                         bool inProgress,
+                         uint8_t percentage,
+                         const char* lastError);
 
 private:
     WebServer _server;
@@ -51,9 +59,17 @@ private:
     String _liveSensorSource;
     bool _liveMqttConnected;
     String _lastButtonEvent;
+    String _otaLatestVersion;
+    bool _otaUpdateAvailable;
+    String _otaReleaseUrl;
+    bool _otaRemoteInProgress;
+    uint8_t _otaRemotePct;
+    String _otaRemoteError;
 
     ConfigUpdatedCallback _onConfigUpdated;
     ActionCallback _onRefreshRequested;
+    ActionCallback _onOtaCheckRequested;
+    ActionCallback _onOtaInstallRequested;
 
     void handleRoot();
     void handleGetConfig();
@@ -63,5 +79,7 @@ private:
     void handlePostReboot();
     void handlePostOtaUpload();
     void handlePostOtaComplete();
+    void handlePostOtaCheck();
+    void handlePostOtaInstall();
     void handleCaptiveRedirect();
 };

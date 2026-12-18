@@ -16,6 +16,8 @@ struct DashboardData {
     const char* apSsid;
     bool        mqttConfigured;
     bool        mqttConnected;
+    bool        updateAvailable;
+    char        latestVersion[20];
     const char* locale;           // "de" or "en"
 };
 
@@ -51,9 +53,11 @@ private:
     int      _lastDispMood;
     bool     _lastDispWifiRed;
     bool     _lastDispMqttRed;
+    bool     _lastDispUpdateRed;
     uint32_t _wifiRedPendingMs;
     uint32_t _mqttRedPendingMs;
     char     _lastIpAddress[20];
+    String   _lastDispLatestVer;
     String   _lastDispDate;
     String   _customStatusText;
 };

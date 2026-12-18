@@ -446,6 +446,57 @@ static void drawHomeAssistantIcon(EpdE2266JS0C1& epd, int x, int y, bool isRed =
     }
 }
 
+// Draw a 15x15 circular two-arrow update icon with top-left corner at (x, y)
+// in Black + Grayscale AA or Red + Red-Shade AA.
+static void drawUpdateIcon(EpdE2266JS0C1& epd, int x, int y, bool isRed = true) {
+    static const char* const kUpdMap[15] = {
+        "    1333331    ",
+        "  13332123331  ",
+        " 1332     2331 ",
+        " 332       233 ",
+        " 32       33333",
+        "           333 ",
+        "            3  ",
+        "               ",
+        "  3            ",
+        " 333           ",
+        "33333       23 ",
+        " 332       233 ",
+        " 1332     2331 ",
+        "  13332123331  ",
+        "    1333331    "
+    };
+
+    GFXcanvas1& black = epd.blackCanvas();
+    GFXcanvas1& red   = epd.redCanvas();
+    for (int row = 0; row < 15; row++) {
+        const char* line = kUpdMap[row];
+        for (int col = 0; col < 15; col++) {
+            char c = line[col];
+            int px = x + col;
+            int py = y + row;
+            if (c == ' ') continue;
+            if (!isRed) {
+                if (c == '3') {
+                    black.drawPixel(px, py, 1);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (c == '2') {
+                    epd.drawGrayPixel(px, py, TONE_GRAY_DARK);
+                } else if (c == '1') {
+                    epd.drawGrayPixel(px, py, TONE_GRAY_LIGHT);
+                }
+            } else {
+                if (c == '3' || c == '2') {
+                    red.drawPixel(px, py, 1);
+                    epd.setPixelTone(px, py, TONE_NONE);
+                } else if (c == '1') {
+                    epd.drawRedShadePixel(px, py, TONE_RED_LIGHT);
+                }
+            }
+        }
+    }
+}
+
 // Draw the Enlightenment-style Red titlebar (y = 0..29) on the left transitioning via
 // 3 tapering forward-leaning diagonal stripes ('///') with Light-Red/Pink AA into White on the right.
 static void drawHeaderRetroSlashes(EpdE2266JS0C1& epd) {
@@ -498,8 +549,10 @@ Dashboard::Dashboard(EpdE2266JS0C1& epd)
       _lastDispMood(-1),
       _lastDispWifiRed(false),
       _lastDispMqttRed(false),
+      _lastDispUpdateRed(false),
       _wifiRedPendingMs(0),
       _mqttRedPendingMs(0),
+      _lastDispLatestVer(""),
       _lastDispDate(""),
       _customStatusText("") {
     _lastIpAddress[0] = '\0';
@@ -611,19 +664,21 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     bool rawMqttRed  = !data.apActive && data.mqttConfigured && (!data.wifiConnected || !data.mqttConnected);
     bool effWifiRed  = resolveDebouncedError(rawWifiRed, _lastDispWifiRed, _wifiRedPendingMs, nowMs, immediate);
     bool effMqttRed  = resolveDebouncedError(rawMqttRed, _lastDispMqttRed, _mqttRedPendingMs, nowMs, immediate);
-    bool drawnWifiRed = false;
-    bool drawnMqttRed = false;
+    bool drawnWifiRed   = false;
+    bool drawnMqttRed   = false;
+    bool drawnUpdateRed = false;
+    int  leftEndX       = 0;
 
     if (_customStatusText.length() > 0) {
-        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, _customStatusText.c_str());
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, _customStatusText.c_str());
     } else if (effWifiRed && data.apActive) {
         drawWifiIcon(_epd, 17, 143, true);
         drawnWifiRed = true;
         String apMsg = String(data.apSsid ? data.apSsid : "Setup AP") + " | 192.168.4.1";
-        drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, apMsg.c_str());
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, apMsg.c_str());
     } else if (!data.tempValid && !data.humidValid) {
         const char* msg = en ? "Sensor: no signal" : "Sensor: kein Signal";
-        drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, msg);
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, msg);
     } else if (!effWifiRed) {
         drawWifiIcon(_epd, 17, 143, false);
         const char* ipStr = (data.ipAddress[0] != '\0') ? data.ipAddress : _lastIpAddress;
@@ -632,8 +687,9 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
             curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
             drawHomeAssistantIcon(_epd, curX, 128, effMqttRed);
             drawnMqttRed = effMqttRed;
-            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, effMqttRed ? "off" : "OK");
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, effMqttRed ? "off" : "OK");
         }
+        leftEndX = curX;
     } else {
         drawWifiIcon(_epd, 17, 143, true);
         drawnWifiRed = true;
@@ -642,7 +698,33 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
             curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
             drawHomeAssistantIcon(_epd, curX, 128, true);
             drawnMqttRed = true;
-            drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "off");
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "off");
+        }
+        leftEndX = curX;
+    }
+
+    // Right-aligned firmware version (tiny Roboto Bold 10) + red circular-arrows icon when an update is available
+    String curVerStr = String("v") + FW_VERSION;
+    const int rightEdge = EPD_WIDTH - 6;
+    if (data.updateAvailable && data.latestVersion[0] != '\0') {
+        String newVerStr = String("v") + data.latestVersion;
+        int minOld = 0, wOld = 0, minNew = 0, wNew = 0;
+        measureRobotoBounds(kRobotoBold10, curVerStr.c_str(), minOld, wOld);
+        measureRobotoBounds(kRobotoBold10, newVerStr.c_str(), minNew, wNew);
+        int maxW  = max(wOld, wNew);
+        int iconX = rightEdge - maxW - 19;
+        if (iconX >= leftEndX + 6) {
+            drawUpdateIcon(_epd, iconX, 129, true);
+            drawnUpdateRed = true;
+            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wOld) - minOld, 135, curVerStr.c_str());
+            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wNew) - minNew, 147, newVerStr.c_str());
+        }
+    } else {
+        int minV = 0, wV = 0;
+        measureRobotoBounds(kRobotoBold10, curVerStr.c_str(), minV, wV);
+        int verX = (rightEdge - wV) - minV;
+        if (verX >= leftEndX + 8) {
+            drawRobotoBlack(_epd, kRobotoBold10, verX, 141, curVerStr.c_str());
         }
     }
 
@@ -651,10 +733,12 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     // - Boot / forced full refresh (_forceFullRefresh)
     // - On the hour (currentMinute == 0 and hour changed)
     // - Red content actually changed (date string changed, entering/leaving MOOD_SAD,
-    //   or Wi-Fi / Home Assistant icon changing between Black and Red)
+    //   or Wi-Fi / Home Assistant / Update icon changing between Black and Red)
     bool dateChanged       = (dateStr != _lastDispDate);
     bool redMoodChanged    = (dispMood == MOOD_SAD) != (_lastDispMood == MOOD_SAD);
-    bool redStatusChanged  = (drawnWifiRed != _lastDispWifiRed) || (drawnMqttRed != _lastDispMqttRed);
+    bool redStatusChanged  = (drawnWifiRed != _lastDispWifiRed) ||
+                             (drawnMqttRed != _lastDispMqttRed) ||
+                             (drawnUpdateRed != _lastDispUpdateRed);
     bool redContentChanged = dateChanged || redMoodChanged || redStatusChanged;
     bool onTheHour         = (currentMinute == 0 && currentHour != -1 && currentHour != _lastFullRefreshHour);
     bool useFast           = preferFastUpdate && !_forceFullRefresh && !redContentChanged && !onTheHour;
@@ -673,17 +757,19 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
                            ? (int8_t)lroundf(data.temperatureC)
                            : 25;
     if (_epd.startUpdate(panelTemp, useFast)) {
-        _lastDisplayMs    = millis();
-        _lastDispTempC    = data.tempValid  ? data.temperatureC : NAN;
-        _lastDispHumidPct = data.humidValid ? data.humidityPct  : NAN;
-        _lastDispMinute   = currentMinute;
-        _lastDispMood     = dispMood;
-        _lastDispWifiRed  = drawnWifiRed;
-        _lastDispMqttRed  = drawnMqttRed;
+        _lastDisplayMs     = millis();
+        _lastDispTempC     = data.tempValid  ? data.temperatureC : NAN;
+        _lastDispHumidPct  = data.humidValid ? data.humidityPct  : NAN;
+        _lastDispMinute    = currentMinute;
+        _lastDispMood      = dispMood;
+        _lastDispWifiRed   = drawnWifiRed;
+        _lastDispMqttRed   = drawnMqttRed;
+        _lastDispUpdateRed = drawnUpdateRed;
+        _lastDispLatestVer = data.updateAvailable ? String(data.latestVersion) : String("");
         if (drawnWifiRed == rawWifiRed) _wifiRedPendingMs = 0;
         if (drawnMqttRed == rawMqttRed) _mqttRedPendingMs = 0;
-        _lastDispDate     = dateStr;
-        _forceRefresh     = false;
+        _lastDispDate      = dateStr;
+        _forceRefresh      = false;
         if (!useFast) {
             _forceFullRefresh    = false;
             _lastFullRefreshHour = currentHour;
@@ -707,7 +793,11 @@ void Dashboard::loop(const DashboardData& data) {
                         (!data.wifiConnected || !data.mqttConnected);
     bool effWifiRed   = resolveDebouncedError(rawWifiRed, _lastDispWifiRed, _wifiRedPendingMs, now, false);
     bool effMqttRed   = resolveDebouncedError(rawMqttRed, _lastDispMqttRed, _mqttRedPendingMs, now, false);
-    bool connIconChanged = (effWifiRed != _lastDispWifiRed) || (effMqttRed != _lastDispMqttRed);
+    bool wantUpdRed   = (_customStatusText.length() == 0) && !data.apActive &&
+                        data.updateAvailable && (data.latestVersion[0] != '\0');
+    bool updChanged   = (wantUpdRed != _lastDispUpdateRed) ||
+                        (wantUpdRed && _lastDispLatestVer != String(data.latestVersion));
+    bool connIconChanged = (effWifiRed != _lastDispWifiRed) || (effMqttRed != _lastDispMqttRed) || updChanged;
 
     String d, t;
     int curHour = -1, curMin = -1;

@@ -1,9 +1,11 @@
 #pragma once
 
 // ============================================================================
-// Firmware Version (SemVer)
+// Firmware Version (SemVer) & GitHub Releases OTA
 // ============================================================================
-#define FW_VERSION          "1.2.0"
+#define FW_VERSION            "1.3.0"
+#define GITHUB_RELEASE_REPO   "ensonic/ha-eink-tile"
+#define OTA_CHECK_INTERVAL_MS (12UL * 3600UL * 1000UL) // Check GitHub every 12 hours
 
 // ============================================================================
 // Default Device & Network Settings (Overridden at runtime by NVS / Web UI)

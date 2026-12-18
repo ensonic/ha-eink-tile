@@ -6,18 +6,26 @@
 
 class HaMqtt {
 public:
-    using RefreshCallback = void (*)();
-    using MessageCallback = void (*)(const String& text);
+    using RefreshCallback       = void (*)();
+    using MessageCallback       = void (*)(const String& text);
+    using UpdateInstallCallback = void (*)();
 
     HaMqtt();
 
-    void begin(RefreshCallback onRefresh, MessageCallback onMessage);
+    void begin(RefreshCallback onRefresh,
+               MessageCallback onMessage,
+               UpdateInstallCallback onUpdateInstall = nullptr);
     void loop();
     void reconnect();
 
     bool isConnected();
     void publishState(float temperatureC, bool tempValid, float humidityPct, bool humidValid);
     void publishButtonEvent(uint8_t buttonIndex, const char* eventType);
+    void publishUpdateState(const char* installedVersion,
+                            const char* latestVersion,
+                            const char* releaseUrl,
+                            bool inProgress,
+                            uint8_t updatePercentage);
     void refreshDiscovery();
 
 private:
@@ -31,10 +39,13 @@ private:
     String _cmdRefreshTopic;
     String _cmdTextTopic;
     String _stateTextTopic;
+    String _updateStateTopic;
+    String _updateCmdTopic;
 
     uint32_t _lastConnectAttemptMs;
     RefreshCallback _onRefresh;
     MessageCallback _onMessage;
+    UpdateInstallCallback _onUpdateInstall;
 
     void tryConnect();
     void publishDiscovery();

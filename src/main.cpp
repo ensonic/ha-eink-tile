@@ -10,6 +10,7 @@
 #include "button_manager.h"
 #include "ha_mqtt.h"
 #include "web_portal.h"
+#include "ota_updater.h"
 
 static EpdE2266JS0C1 epd;
 static Dashboard     dashboard(epd);
@@ -17,10 +18,12 @@ static SensorManager sensors;
 static ButtonManager buttons;
 static HaMqtt        haMqtt;
 static WebPortal     webPortal;
+static OtaUpdater    otaUpdater;
 
 static bool     gForceSensorRead  = false;
 static uint32_t gLastSensorReadMs = 0;
 static uint32_t gLastWifiRetryMs  = 0;
+static bool     gLastMqttConnected = false;
 
 static DashboardData buildDashboardData() {
     DashboardData data{};
@@ -39,6 +42,8 @@ static DashboardData buildDashboardData() {
     data.apSsid           = webPortal.apSsid().c_str();
     data.mqttConfigured   = (strlen(gAppConfig.mqttHost) > 0);
     data.mqttConnected    = haMqtt.isConnected();
+    data.updateAvailable  = otaUpdater.updateAvailable();
+    snprintf(data.latestVersion, sizeof(data.latestVersion), "%s", otaUpdater.latestVersion());
     data.locale           = gAppConfig.locale;
     return data;
 }
@@ -54,6 +59,33 @@ static void syncLiveTelemetry() {
                                 sensors.humidValid(),
                                 sensors.sourceName(),
                                 haMqtt.isConnected());
+}
+
+static void syncOtaState() {
+    webPortal.updateOtaStatus(otaUpdater.latestVersion(),
+                              otaUpdater.updateAvailable(),
+                              otaUpdater.releaseUrl(),
+                              otaUpdater.inProgress(),
+                              otaUpdater.updatePercentage(),
+                              otaUpdater.lastError());
+    haMqtt.publishUpdateState(otaUpdater.installedVersion(),
+                              otaUpdater.reportedLatestVersion(),
+                              otaUpdater.releaseUrl(),
+                              otaUpdater.inProgress(),
+                              otaUpdater.updatePercentage());
+}
+
+static void onOtaStateChanged() {
+    syncOtaState();
+}
+
+static void onOtaCheckRequested() {
+    otaUpdater.requestCheck();
+}
+
+static void onOtaInstallRequested() {
+    Serial.println("[OTA] Remote GitHub firmware install requested.");
+    otaUpdater.requestInstall();
 }
 
 static void onHaRefreshRequested() {
@@ -162,9 +194,15 @@ void setup() {
     buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     bool startFallbackAp = setupWifiNonBlocking();
-    webPortal.begin(onConfigUpdated, onHaRefreshRequested, startFallbackAp);
-    haMqtt.begin(onHaRefreshRequested, onHaStatusTextReceived);
+    otaUpdater.begin(onOtaStateChanged);
+    webPortal.begin(onConfigUpdated, onHaRefreshRequested, startFallbackAp,
+                    onOtaCheckRequested, onOtaInstallRequested);
+    haMqtt.begin(onHaRefreshRequested, onHaStatusTextReceived, onOtaInstallRequested);
     haMqtt.loop();
+    if (haMqtt.isConnected()) {
+        gLastMqttConnected = true;
+        syncOtaState();
+    }
 
     // Only wait 2s for DHT22 power-up stabilization if DHT22 may be used (and GPIO 32 isn't a button)
     bool allowDht = !isButtonUsingGpio(DHT_PIN);
@@ -185,11 +223,11 @@ void loop() {
 
     // 1. Drive non-blocking e-paper state machine, buttons, Web Portal & Serial CLI
     epd.loop();
-    buttons.loop(epd.isBusy() || webPortal.isOtaInProgress());
+    buttons.loop(epd.isBusy() || webPortal.isOtaInProgress() || otaUpdater.inProgress());
     webPortal.loop();
     pollSerialConfigCommands(onConfigUpdated);
 
-    // 2. Maintain Wi-Fi & MQTT connection
+    // 2. Maintain Wi-Fi, MQTT & GitHub OTA update checker
     if (hasConfiguredWifi()) {
         if (WiFi.status() == WL_CONNECTED && webPortal.isApActive()) {
             // Turn off fallback SoftAP once Station mode connects
@@ -201,12 +239,20 @@ void loop() {
         }
     }
     haMqtt.loop();
+    bool mqttConn = haMqtt.isConnected();
+    if (mqttConn && !gLastMqttConnected) {
+        // Publish current firmware/update state whenever MQTT (re)connects
+        syncOtaState();
+    }
+    gLastMqttConnected = mqttConn;
+
+    otaUpdater.loop(WiFi.status() == WL_CONNECTED, epd.isBusy() || webPortal.isOtaInProgress());
     webPortal.updateLiveMetrics(sensors.temperatureC(),
                                 sensors.tempValid(),
                                 sensors.humidityPct(),
                                 sensors.humidValid(),
                                 sensors.sourceName(),
-                                haMqtt.isConnected());
+                                mqttConn);
 
     // 3. Periodic (or config-triggered) sensor read & MQTT publish
     if ((gForceSensorRead && !epd.isBusy()) || (now - gLastSensorReadMs >= SENSOR_INTERVAL_MS)) {

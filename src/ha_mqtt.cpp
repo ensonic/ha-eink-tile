@@ -9,13 +9,17 @@ HaMqtt::HaMqtt()
     : _mqtt(_wifiClient),
       _lastConnectAttemptMs(0),
       _onRefresh(nullptr),
-      _onMessage(nullptr) {
+      _onMessage(nullptr),
+      _onUpdateInstall(nullptr) {
     _instance = this;
 }
 
-void HaMqtt::begin(RefreshCallback onRefresh, MessageCallback onMessage) {
-    _onRefresh = onRefresh;
-    _onMessage = onMessage;
+void HaMqtt::begin(RefreshCallback onRefresh,
+                   MessageCallback onMessage,
+                   UpdateInstallCallback onUpdateInstall) {
+    _onRefresh       = onRefresh;
+    _onMessage       = onMessage;
+    _onUpdateInstall = onUpdateInstall;
 
     // Build unique ID from ESP32 MAC address (last 3 bytes)
     uint64_t mac = ESP.getEfuseMac();
@@ -23,13 +27,15 @@ void HaMqtt::begin(RefreshCallback onRefresh, MessageCallback onMessage) {
     snprintf(macSuffix, sizeof(macSuffix), "%02x%02x%02x",
              (uint8_t)(mac >> 24), (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
 
-    _deviceId        = String("ha_eink_tile_") + macSuffix;
-    _baseTopic       = _deviceId;
-    _stateTopic      = _baseTopic + "/state";
-    _availTopic      = _baseTopic + "/status";
-    _cmdRefreshTopic = _baseTopic + "/cmd/refresh";
-    _cmdTextTopic    = _baseTopic + "/cmd/text";
-    _stateTextTopic  = _baseTopic + "/text";
+    _deviceId         = String("ha_eink_tile_") + macSuffix;
+    _baseTopic        = _deviceId;
+    _stateTopic       = _baseTopic + "/state";
+    _availTopic       = _baseTopic + "/status";
+    _cmdRefreshTopic  = _baseTopic + "/cmd/refresh";
+    _cmdTextTopic     = _baseTopic + "/cmd/text";
+    _stateTextTopic   = _baseTopic + "/text";
+    _updateStateTopic = _baseTopic + "/update/state";
+    _updateCmdTopic   = _baseTopic + "/update/cmd";
 
     // Increase buffer size for Home Assistant Auto-Discovery JSON payloads
     _mqtt.setBufferSize(1024);
@@ -82,6 +88,7 @@ void HaMqtt::tryConnect() {
         _mqtt.publish(_availTopic.c_str(), "online", true);
         _mqtt.subscribe(_cmdRefreshTopic.c_str());
         _mqtt.subscribe(_cmdTextTopic.c_str());
+        _mqtt.subscribe(_updateCmdTopic.c_str());
         publishDiscovery();
     } else {
         Serial.printf("[MQTT] Connect failed (rc=%d), will retry in 15s.\r\n", _mqtt.state());
@@ -244,6 +251,24 @@ void HaMqtt::publishDiscovery() {
             _mqtt.publish(daLong.c_str(),  "", true);
         }
     }
+
+    // 7. Firmware Update Entity (Home Assistant Settings -> Updates + 1-click GitHub OTA)
+    {
+        payload = "";
+        JsonDocument doc;
+        doc["name"]               = "Firmware";
+        doc["unique_id"]          = _deviceId + "_firmware_update";
+        doc["device_class"]       = "firmware";
+        doc["title"]              = "HA E-Ink Tile";
+        doc["state_topic"]        = _updateStateTopic;
+        doc["command_topic"]      = _updateCmdTopic;
+        doc["payload_install"]    = "install";
+        doc["availability_topic"] = _availTopic;
+        addDeviceBlock(doc, _deviceId);
+        serializeJson(doc, payload);
+        String topic = "homeassistant/update/" + _deviceId + "/firmware/config";
+        _mqtt.publish(topic.c_str(), payload.c_str(), true);
+    }
 }
 
 void HaMqtt::refreshDiscovery() {
@@ -284,6 +309,33 @@ void HaMqtt::publishState(float temperatureC, bool tempValid, float humidityPct,
     Serial.printf("[MQTT] Published state to %s: %s\r\n", _stateTopic.c_str(), payload.c_str());
 }
 
+void HaMqtt::publishUpdateState(const char* installedVersion,
+                                const char* latestVersion,
+                                const char* releaseUrl,
+                                bool inProgress,
+                                uint8_t updatePercentage) {
+    if (!isConnected()) return;
+
+    JsonDocument doc;
+    doc["installed_version"] = installedVersion ? installedVersion : FW_VERSION;
+    doc["latest_version"]    = (latestVersion && strlen(latestVersion) > 0)
+                                   ? latestVersion
+                                   : (installedVersion ? installedVersion : FW_VERSION);
+    doc["title"]             = "HA E-Ink Tile";
+    if (releaseUrl && strlen(releaseUrl) > 0) {
+        doc["release_url"] = releaseUrl;
+    }
+    doc["in_progress"] = inProgress;
+    if (inProgress) {
+        doc["update_percentage"] = updatePercentage;
+    }
+
+    String payload;
+    serializeJson(doc, payload);
+    _mqtt.publish(_updateStateTopic.c_str(), payload.c_str(), true);
+    Serial.printf("[MQTT] Published update state to %s: %s\r\n", _updateStateTopic.c_str(), payload.c_str());
+}
+
 void HaMqtt::mqttCallbackTrampoline(char* topic, byte* payload, unsigned int length) {
     if (_instance) {
         _instance->handleMessage(topic, payload, length);
@@ -305,5 +357,9 @@ void HaMqtt::handleMessage(char* topic, byte* payload, unsigned int length) {
     } else if (topicStr == _cmdTextTopic) {
         _mqtt.publish(_stateTextTopic.c_str(), msg.c_str(), true);
         if (_onMessage) _onMessage(msg);
+    } else if (topicStr == _updateCmdTopic) {
+        if (msg.equalsIgnoreCase("install") && _onUpdateInstall) {
+            _onUpdateInstall();
+        }
     }
 }

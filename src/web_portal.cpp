@@ -455,8 +455,16 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 
       <div class="card" style="margin-top:12px;margin-bottom:0;">
         <h2>Firmware Update (OTA)</h2>
+        <div class="row" style="margin-bottom:10px;">
+          <label>GitHub Releases (<span id="otaCurVer">v--</span>)</label>
+          <div class="ota-row">
+            <span id="otaGhStatus" style="font-size:0.86rem;flex:1 1 200px;">Checking...</span>
+            <button type="button" class="sec" onclick="checkGithubOta()">Check Updates</button>
+            <button type="button" id="otaInstallBtn" class="red" style="display:none;" onclick="installGithubOta()">Install Update</button>
+          </div>
+        </div>
         <div class="row">
-          <label>Select compiled <code>firmware.bin</code> (<span id="otaCurVer">v--</span> &mdash; preserves NVS settings)</label>
+          <label>Manual upload of compiled <code>firmware.bin</code> (preserves NVS settings)</label>
           <div class="ota-row">
             <input type="file" id="ota_file" accept=".bin,application/octet-stream">
             <button type="button" id="otaBtn" class="sec" onclick="uploadOta()">Upload Firmware</button>
@@ -568,7 +576,29 @@ function updateStatus(d) {
   const s = d.status || {};
   if (s.fw_version) {
     document.getElementById('hdrVer').textContent = `v${s.fw_version}`;
-    document.getElementById('otaCurVer').textContent = `current: v${s.fw_version}`;
+    document.getElementById('otaCurVer').textContent = `installed: v${s.fw_version}`;
+  }
+  const ghEl = document.getElementById('otaGhStatus');
+  const instBtn = document.getElementById('otaInstallBtn');
+  if (ghEl && instBtn) {
+    if (s.ota_in_progress) {
+      ghEl.innerHTML = `<span class="badge-err">Installing v${s.latest_version || ''}... (${s.ota_percentage || 0}%)</span>`;
+      instBtn.style.display = 'none';
+    } else if (s.update_available && s.latest_version) {
+      const link = s.release_url ? ` (<a href="${s.release_url}" target="_blank" rel="noopener">notes</a>)` : '';
+      ghEl.innerHTML = `<span class="badge-err">Update available: v${s.latest_version}</span>${link}`;
+      instBtn.textContent = `Install v${s.latest_version}`;
+      instBtn.style.display = '';
+    } else if (s.ota_error) {
+      ghEl.textContent = `Check error: ${s.ota_error}`;
+      instBtn.style.display = 'none';
+    } else if (s.latest_version) {
+      ghEl.textContent = `Up to date (latest: v${s.latest_version})`;
+      instBtn.style.display = 'none';
+    } else {
+      ghEl.textContent = 'Not checked yet';
+      instBtn.style.display = 'none';
+    }
   }
   const src = (s.sensor_source && s.sensor_source !== 'None')
     ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>`
@@ -716,6 +746,31 @@ async function waitForReboot() {
   msg.textContent = 'Device rebooted — please reload this page manually.';
 }
 
+async function checkGithubOta() {
+  document.getElementById('otaGhStatus').textContent = 'Checking GitHub...';
+  try {
+    await fetch('/api/ota/check', {method: 'POST'});
+    setTimeout(loadConfig, 2500);
+  } catch (e) {
+    document.getElementById('otaGhStatus').textContent = 'Check request failed.';
+  }
+}
+
+async function installGithubOta() {
+  if (!confirm('Download and install the latest GitHub release and reboot?')) return;
+  const msg = document.getElementById('otaMsg');
+  const btn = document.getElementById('otaInstallBtn');
+  btn.disabled = true;
+  msg.textContent = 'Starting GitHub OTA download...';
+  try {
+    await fetch('/api/ota/install', {method: 'POST'});
+    setTimeout(waitForReboot, 5000);
+  } catch (e) {
+    btn.disabled = false;
+    msg.textContent = 'Failed to start GitHub OTA.';
+  }
+}
+
 loadConfig();
 </script>
 </body>
@@ -732,15 +787,27 @@ WebPortal::WebPortal()
       _liveHumidValid(false),
       _liveSensorSource("None"),
       _liveMqttConnected(false),
+      _otaLatestVersion(""),
+      _otaUpdateAvailable(false),
+      _otaReleaseUrl(""),
+      _otaRemoteInProgress(false),
+      _otaRemotePct(0),
+      _otaRemoteError(""),
       _onConfigUpdated(nullptr),
-      _onRefreshRequested(nullptr) {
+      _onRefreshRequested(nullptr),
+      _onOtaCheckRequested(nullptr),
+      _onOtaInstallRequested(nullptr) {
 }
 
 void WebPortal::begin(ConfigUpdatedCallback onConfigUpdated,
                       ActionCallback onRefreshRequested,
-                      bool startFallbackAp) {
-    _onConfigUpdated    = onConfigUpdated;
-    _onRefreshRequested = onRefreshRequested;
+                      bool startFallbackAp,
+                      ActionCallback onOtaCheckRequested,
+                      ActionCallback onOtaInstallRequested) {
+    _onConfigUpdated       = onConfigUpdated;
+    _onRefreshRequested    = onRefreshRequested;
+    _onOtaCheckRequested   = onOtaCheckRequested;
+    _onOtaInstallRequested = onOtaInstallRequested;
 
     uint64_t mac = ESP.getEfuseMac();
     char suffix[8];
@@ -758,9 +825,11 @@ void WebPortal::begin(ConfigUpdatedCallback onConfigUpdated,
     _server.on("/api/scan",    HTTP_GET,  [this]() { handleScanWifi(); });
     _server.on("/api/refresh", HTTP_POST, [this]() { handlePostRefresh(); });
     _server.on("/api/reboot",  HTTP_POST, [this]() { handlePostReboot(); });
-    _server.on("/api/ota",     HTTP_POST,
+    _server.on("/api/ota",         HTTP_POST,
                [this]() { handlePostOtaComplete(); },
                [this]() { handlePostOtaUpload(); });
+    _server.on("/api/ota/check",   HTTP_POST, [this]() { handlePostOtaCheck(); });
+    _server.on("/api/ota/install", HTTP_POST, [this]() { handlePostOtaInstall(); });
 
     // Captive portal probe endpoints for Android, iOS/macOS, and Windows
     _server.on("/generate_204",        HTTP_GET, [this]() { handleCaptiveRedirect(); });
@@ -834,6 +903,20 @@ void WebPortal::recordButtonEvent(const char* buttonName, const char* eventType)
     _lastButtonEvent = String(buttonName) + ": " + eventType;
 }
 
+void WebPortal::updateOtaStatus(const char* latestVersion,
+                                bool updateAvailable,
+                                const char* releaseUrl,
+                                bool inProgress,
+                                uint8_t percentage,
+                                const char* lastError) {
+    _otaLatestVersion    = latestVersion ? latestVersion : "";
+    _otaUpdateAvailable  = updateAvailable;
+    _otaReleaseUrl       = releaseUrl ? releaseUrl : "";
+    _otaRemoteInProgress = inProgress;
+    _otaRemotePct        = percentage;
+    _otaRemoteError      = lastError ? lastError : "";
+}
+
 void WebPortal::handleRoot() {
     _server.send_P(200, "text/html", kPortalHtml);
 }
@@ -850,8 +933,16 @@ void WebPortal::handleGetConfig() {
     serializeAppConfigJson(cfg, !reveal);
 
     JsonObject st = doc["status"].to<JsonObject>();
-    st["fw_version"]     = FW_VERSION;
-    bool wfConn          = (WiFi.status() == WL_CONNECTED);
+    st["fw_version"]       = FW_VERSION;
+    st["latest_version"]   = _otaLatestVersion;
+    st["update_available"] = _otaUpdateAvailable;
+    st["release_url"]      = _otaReleaseUrl;
+    st["ota_in_progress"]  = _otaInProgress || _otaRemoteInProgress;
+    st["ota_percentage"]   = _otaRemotePct;
+    if (_otaRemoteError.length() > 0) {
+        st["ota_error"] = _otaRemoteError;
+    }
+    bool wfConn            = (WiFi.status() == WL_CONNECTED);
     st["wifi_connected"] = wfConn;
     st["ip"]             = wfConn ? WiFi.localIP().toString() : "";
     st["rssi"]           = wfConn ? WiFi.RSSI() : 0;
@@ -1016,4 +1107,18 @@ void WebPortal::handlePostOtaComplete() {
         _server.sendHeader("Connection", "close");
         _server.send(400, "application/json", out);
     }
+}
+
+void WebPortal::handlePostOtaCheck() {
+    if (_onOtaCheckRequested) {
+        _onOtaCheckRequested();
+    }
+    _server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebPortal::handlePostOtaInstall() {
+    if (_onOtaInstallRequested) {
+        _onOtaInstallRequested();
+    }
+    _server.send(200, "application/json", "{\"ok\":true}");
 }
