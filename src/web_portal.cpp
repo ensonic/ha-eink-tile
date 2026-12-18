@@ -55,6 +55,17 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     white-space: nowrap;
     flex: 1 1 auto;
   }
+  .tb-ver {
+    margin-left: 8px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    opacity: 0.9;
+    background: rgba(255, 255, 255, 0.18);
+    padding: 2px 6px;
+    border-radius: 2px;
+    letter-spacing: 0.03em;
+  }
+  .tb-ver:empty { display: none; }
   .tb-slashes {
     width: 42px;
     height: 42px;
@@ -241,7 +252,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="titlebar">
-    <div class="tb-red">HA E-Ink Tile &mdash; Setup</div>
+    <div class="tb-red">HA E-Ink Tile &mdash; Setup<span class="tb-ver" id="hdrVer"></span></div>
     <svg class="tb-slashes" viewBox="0 0 42 42" preserveAspectRatio="none" aria-hidden="true">
       <polygon points="0,0 10,0 0,42" fill="#c61e1e"/>
       <polygon points="14,0 24,0 14,42 4,42" fill="#c61e1e"/>
@@ -516,6 +527,9 @@ async function loadConfig() {
 
 function updateStatus(d) {
   const s = d.status || {};
+  if (s.fw_version) {
+    document.getElementById('hdrVer').textContent = `v${s.fw_version}`;
+  }
   const src = (s.sensor_source && s.sensor_source !== 'None')
     ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>`
     : '';
@@ -723,6 +737,7 @@ void WebPortal::handleGetConfig() {
     serializeAppConfigJson(cfg, !reveal);
 
     JsonObject st = doc["status"].to<JsonObject>();
+    st["fw_version"]     = FW_VERSION;
     bool wfConn          = (WiFi.status() == WL_CONNECTED);
     st["wifi_connected"] = wfConn;
     st["ip"]             = wfConn ? WiFi.localIP().toString() : "";

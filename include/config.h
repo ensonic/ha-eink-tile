@@ -1,6 +1,11 @@
 #pragma once
 
 // ============================================================================
+// Firmware Version (SemVer)
+// ============================================================================
+#define FW_VERSION          "1.0.0"
+
+// ============================================================================
 // Default Device & Network Settings (Overridden at runtime by NVS / Web UI)
 // ============================================================================
 // Credentials (Wi-Fi SSID/password, MQTT host/user/password, device name,

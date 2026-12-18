@@ -95,7 +95,7 @@ static void addDeviceBlock(JsonDocument& doc, const String& deviceId) {
     dev["name"]              = gAppConfig.deviceName;
     dev["model"]             = "2.66\" BWR E-Paper (E2266JS0C1)";
     dev["manufacturer"]      = "DIY (ESP32 / Pervasive Displays)";
-    dev["sw_version"]        = "1.0.0";
+    dev["sw_version"]        = FW_VERSION;
     if (WiFi.status() == WL_CONNECTED) {
         dev["configuration_url"] = String("http://") + WiFi.localIP().toString() + "/";
     }

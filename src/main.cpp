@@ -149,7 +149,7 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\r\n==================================================");
-    Serial.println("HA E-Ink Tile (2.66\" BWR + Home Assistant)");
+    Serial.println("HA E-Ink Tile v" FW_VERSION " (2.66\" BWR + Home Assistant)");
     Serial.println("==================================================");
 
     loadAppConfig();
