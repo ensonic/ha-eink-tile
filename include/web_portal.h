@@ -49,6 +49,7 @@ private:
     bool _apActive;
     String _apSsid;
     bool _otaInProgress;
+    bool _otaHighPerfActive;
     bool _otaCheckedMagic;
     String _otaError;
 

@@ -1,5 +1,6 @@
 #include "ota_updater.h"
 #include "config.h"
+#include "power_manager.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -106,6 +107,7 @@ void OtaUpdater::loop(bool wifiConnected, bool busyPaused) {
 }
 
 void OtaUpdater::performCheck() {
+    PowerMgmt::HighPerfGuard perfGuard("GitHub OTA check");
     _lastCheckMs = millis();
     _lastError   = "";
 
@@ -187,6 +189,7 @@ void OtaUpdater::performCheck() {
 }
 
 void OtaUpdater::performInstall() {
+    PowerMgmt::HighPerfGuard perfGuard("GitHub OTA install");
     // Re-check first if we haven't checked yet
     if (!_hasChecked) {
         performCheck();

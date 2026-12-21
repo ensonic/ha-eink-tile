@@ -1,4 +1,5 @@
 #include "web_portal.h"
+#include "power_manager.h"
 #include <ArduinoJson.h>
 #include <Update.h>
 
@@ -780,6 +781,7 @@ WebPortal::WebPortal()
     : _server(80),
       _apActive(false),
       _otaInProgress(false),
+      _otaHighPerfActive(false),
       _otaCheckedMagic(false),
       _liveTempC(NAN),
       _liveTempValid(false),
@@ -861,6 +863,7 @@ void WebPortal::startApMode() {
     _dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     _dnsServer.start(kDnsPort, "*", kApIp);
     _apActive = true;
+    PowerMgmt::applyWifiPowerProfile(true);
 
     Serial.println("==================================================");
     Serial.printf("[AP] Started Setup Wi-Fi AP: %s\r\n", _apSsid.c_str());
@@ -874,6 +877,7 @@ void WebPortal::stopApMode() {
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
     _apActive = false;
+    PowerMgmt::applyWifiPowerProfile(false);
     Serial.println("[AP] Stopped Setup Wi-Fi AP (Station connected).");
 }
 
@@ -946,6 +950,7 @@ void WebPortal::handleGetConfig() {
     st["wifi_connected"] = wfConn;
     st["ip"]             = wfConn ? WiFi.localIP().toString() : "";
     st["rssi"]           = wfConn ? WiFi.RSSI() : 0;
+    st["cpu_mhz"]        = getCpuFrequencyMhz();
     st["ap_active"]      = _apActive;
     st["ap_ssid"]        = _apSsid;
     st["mqtt_connected"] = _liveMqttConnected;
@@ -1044,6 +1049,10 @@ void WebPortal::handlePostOtaUpload() {
 
     if (upload.status == UPLOAD_FILE_START) {
         _otaInProgress   = true;
+        if (!_otaHighPerfActive) {
+            _otaHighPerfActive = true;
+            PowerMgmt::beginHighPerf("Web OTA upload");
+        }
         _otaCheckedMagic = false;
         _otaError        = "";
         Serial.printf("[OTA] Receiving firmware upload: %s\r\n", upload.filename.c_str());
@@ -1080,9 +1089,17 @@ void WebPortal::handlePostOtaUpload() {
             }
         }
         _otaInProgress = false;
+        if (_otaHighPerfActive) {
+            _otaHighPerfActive = false;
+            PowerMgmt::endHighPerf();
+        }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
         Update.abort();
         _otaInProgress = false;
+        if (_otaHighPerfActive) {
+            _otaHighPerfActive = false;
+            PowerMgmt::endHighPerf();
+        }
         _otaError      = "Upload aborted";
         Serial.println("[OTA] Upload aborted by client.");
     }
@@ -1090,6 +1107,10 @@ void WebPortal::handlePostOtaUpload() {
 
 void WebPortal::handlePostOtaComplete() {
     _otaInProgress = false;
+    if (_otaHighPerfActive) {
+        _otaHighPerfActive = false;
+        PowerMgmt::endHighPerf();
+    }
     if (_otaError.length() == 0 && Update.isFinished() && !Update.hasError()) {
         _server.sendHeader("Connection", "close");
         _server.send(200, "application/json",

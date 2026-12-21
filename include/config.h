@@ -3,7 +3,7 @@
 // ============================================================================
 // Firmware Version (SemVer) & GitHub Releases OTA
 // ============================================================================
-#define FW_VERSION            "1.3.0"
+#define FW_VERSION            "1.4.0"
 #define GITHUB_RELEASE_REPO   "ensonic/ha-eink-tile"
 #define OTA_CHECK_INTERVAL_MS (12UL * 3600UL * 1000UL) // Check GitHub every 12 hours
 
@@ -70,3 +70,15 @@
 // Set to 1 to refresh the e-paper every minute using fast flicker-free updates
 // (with a full 3-color refresh on the hour), or 0 to refresh every 5 minutes.
 #define REFRESH_EVERY_MINUTE        1
+
+// ============================================================================
+// Power & Thermal Management
+// ============================================================================
+// 80 MHz is the lowest CPU clock supported while Wi-Fi (80 MHz APB) is active;
+// temporarily boost to 240 MHz + WIFI_PS_NONE during OTA TLS/flashing.
+#define CPU_FREQ_IDLE_MHZ           80
+#define CPU_FREQ_OTA_MHZ            240
+#define WIFI_TX_POWER_LEVEL         WIFI_POWER_15dBm
+#define LOOP_IDLE_DELAY_MS          10UL
+#define LOOP_BUSY_DELAY_MS          5UL
+#define DASHBOARD_POLL_INTERVAL_MS  250UL

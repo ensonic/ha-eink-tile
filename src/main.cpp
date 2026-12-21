@@ -11,6 +11,7 @@
 #include "ha_mqtt.h"
 #include "web_portal.h"
 #include "ota_updater.h"
+#include "power_manager.h"
 
 static EpdE2266JS0C1 epd;
 static Dashboard     dashboard(epd);
@@ -20,10 +21,12 @@ static HaMqtt        haMqtt;
 static WebPortal     webPortal;
 static OtaUpdater    otaUpdater;
 
-static bool     gForceSensorRead  = false;
-static uint32_t gLastSensorReadMs = 0;
-static uint32_t gLastWifiRetryMs  = 0;
-static bool     gLastMqttConnected = false;
+static bool     gForceSensorRead     = false;
+static bool     gForceDashboardPoll  = false;
+static uint32_t gLastSensorReadMs    = 0;
+static uint32_t gLastDashboardPollMs = 0;
+static uint32_t gLastWifiRetryMs     = 0;
+static bool     gLastMqttConnected   = false;
 
 static DashboardData buildDashboardData() {
     DashboardData data{};
@@ -91,11 +94,13 @@ static void onOtaInstallRequested() {
 static void onHaRefreshRequested() {
     Serial.println("[HA] Immediate full display refresh requested.");
     dashboard.requestRefresh(true);
+    gForceDashboardPoll = true;
 }
 
 static void onHaStatusTextReceived(const String& text) {
     Serial.printf("[HA] New display status text: %s\r\n", text.c_str());
     dashboard.setStatusText(text);
+    gForceDashboardPoll = true;
 }
 
 static void onButtonEvent(uint8_t buttonIndex, ButtonEventType eventType) {
@@ -123,6 +128,7 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
         Serial.printf("[WiFi] Reconnecting to SSID '%s'...\r\n", gAppConfig.wifiSsid);
         WiFi.disconnect();
         WiFi.begin(gAppConfig.wifiSsid, gAppConfig.wifiPassword);
+        PowerMgmt::applyWifiPowerProfile(webPortal.isApActive());
     } else if (!hasConfiguredWifi() && !webPortal.isApActive()) {
         webPortal.startApMode();
     }
@@ -132,13 +138,15 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     }
     syncLiveTelemetry();
 
-    gForceSensorRead = true;
+    gForceSensorRead    = true;
+    gForceDashboardPoll = true;
     dashboard.requestRefresh(true);
 }
 
 static bool setupWifiNonBlocking() {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname(gAppConfig.hostname);
+    PowerMgmt::applyWifiPowerProfile(false);
 
     if (hasConfiguredWifi()) {
         Serial.printf("[WiFi] Connecting to SSID '%s'...\r\n", gAppConfig.wifiSsid);
@@ -151,9 +159,11 @@ static bool setupWifiNonBlocking() {
         }
         Serial.println();
         if (WiFi.status() == WL_CONNECTED) {
-            Serial.printf("[WiFi] Connected! IP: %s (http://%s/)\r\n",
+            PowerMgmt::applyWifiPowerProfile(false);
+            Serial.printf("[WiFi] Connected! IP: %s (http://%s/), RSSI: %d dBm\r\n",
                           WiFi.localIP().toString().c_str(),
-                          WiFi.localIP().toString().c_str());
+                          WiFi.localIP().toString().c_str(),
+                          WiFi.RSSI());
             // Start SNTP after Wi-Fi is connected so the first UDP request doesn't hit a 15s backoff
             configTzTime(TZ_INFO, NTP_SERVER_1, NTP_SERVER_2);
             Serial.print("[NTP] Waiting for time sync");
@@ -185,6 +195,7 @@ void setup() {
     Serial.println("HA E-Ink Tile v" FW_VERSION " (2.66\" BWR + Home Assistant)");
     Serial.println("==================================================");
 
+    PowerMgmt::init();
     loadAppConfig();
 
     epd.begin();
@@ -240,19 +251,22 @@ void loop() {
     }
     haMqtt.loop();
     bool mqttConn = haMqtt.isConnected();
-    if (mqttConn && !gLastMqttConnected) {
-        // Publish current firmware/update state whenever MQTT (re)connects
-        syncOtaState();
+    if (mqttConn != gLastMqttConnected) {
+        gLastMqttConnected = mqttConn;
+        webPortal.updateLiveMetrics(sensors.temperatureC(),
+                                    sensors.tempValid(),
+                                    sensors.humidityPct(),
+                                    sensors.humidValid(),
+                                    sensors.sourceName(),
+                                    mqttConn);
+        if (mqttConn) {
+            // Publish current firmware/update state whenever MQTT (re)connects
+            syncOtaState();
+        }
+        gForceDashboardPoll = true;
     }
-    gLastMqttConnected = mqttConn;
 
     otaUpdater.loop(WiFi.status() == WL_CONNECTED, epd.isBusy() || webPortal.isOtaInProgress());
-    webPortal.updateLiveMetrics(sensors.temperatureC(),
-                                sensors.tempValid(),
-                                sensors.humidityPct(),
-                                sensors.humidValid(),
-                                sensors.sourceName(),
-                                mqttConn);
 
     // 3. Periodic (or config-triggered) sensor read & MQTT publish
     if ((gForceSensorRead && !epd.isBusy()) || (now - gLastSensorReadMs >= SENSOR_INTERVAL_MS)) {
@@ -261,10 +275,17 @@ void loop() {
         sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct,
                      false, !isButtonUsingGpio(DHT_PIN));
         syncLiveTelemetry();
+        gForceDashboardPoll = true;
     }
 
-    // 4. Evaluate dashboard refresh policy & trigger e-paper updates when idle
-    dashboard.loop(buildDashboardData());
+    // 4. Evaluate dashboard refresh policy at 4 Hz (or immediately on events) when idle
+    if (!epd.isBusy() &&
+        (gForceDashboardPoll || (now - gLastDashboardPollMs >= DASHBOARD_POLL_INTERVAL_MS))) {
+        gForceDashboardPoll  = false;
+        gLastDashboardPollMs = now;
+        dashboard.loop(buildDashboardData());
+    }
 
-    delay(2);
+    bool busyActive = epd.isBusy() || webPortal.isOtaInProgress() || otaUpdater.inProgress();
+    delay(busyActive ? LOOP_BUSY_DELAY_MS : LOOP_IDLE_DELAY_MS);
 }
