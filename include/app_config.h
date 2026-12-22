@@ -15,6 +15,7 @@ struct AppConfig {
     char     deviceName[48];
     char     hostname[32];
     char     locale[4];          // "de" or "en"
+    char     displayType[16];    // "auto" or confirmed display key (e.g. "e2266js0c1")
     bool     flipDisplay;        // false = 0° normal, true = 180° flipped
     char     sensorType[12];     // "auto", "sht4x", "dht22", or "epd"
     char     wifiSsid[64];

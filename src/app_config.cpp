@@ -1,5 +1,6 @@
 #include "app_config.h"
 #include "config.h"
+#include "epd_probe.h"
 #include <Preferences.h>
 #include <WiFi.h>
 
@@ -51,6 +52,7 @@ void setDefaultAppConfig() {
     safeCopyStr(gAppConfig.deviceName,   sizeof(gAppConfig.deviceName),   DEFAULT_DEVICE_NAME);
     safeCopyStr(gAppConfig.hostname,     sizeof(gAppConfig.hostname),     DEFAULT_HOSTNAME);
     safeCopyStr(gAppConfig.locale,       sizeof(gAppConfig.locale),       DEFAULT_LOCALE);
+    safeCopyStr(gAppConfig.displayType,  sizeof(gAppConfig.displayType),  DEFAULT_DISPLAY_TYPE);
     gAppConfig.flipDisplay = false;
     safeCopyStr(gAppConfig.sensorType,   sizeof(gAppConfig.sensorType),   DEFAULT_SENSOR_TYPE);
     safeCopyStr(gAppConfig.wifiSsid,     sizeof(gAppConfig.wifiSsid),     "");
@@ -87,6 +89,12 @@ void loadAppConfig() {
     if (sPrefs.isKey("locale")) {
         String s = sPrefs.getString("locale", DEFAULT_LOCALE);
         safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), s.c_str());
+    }
+    if (sPrefs.isKey("disp_type")) {
+        String s = sPrefs.getString("disp_type", DEFAULT_DISPLAY_TYPE);
+        if (EpdProbe::isSupportedDisplayTypeConfig(s.c_str())) {
+            safeCopyStr(gAppConfig.displayType, sizeof(gAppConfig.displayType), s.c_str());
+        }
     }
     if (sPrefs.isKey("flip_180")) {
         gAppConfig.flipDisplay = sPrefs.getBool("flip_180", false);
@@ -158,10 +166,11 @@ void loadAppConfig() {
 
     sPrefs.end();
 
-    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%), btn_mode='%s', btns=(%d,%d,%d,%d)\r\n",
+    Serial.printf("[CFG] Loaded NVS config: name='%s', host='%s', locale='%s', display='%s', sensor='%s', ssid='%s', mqtt='%s:%u', offsets=(%.2f C, %.2f %%), btn_mode='%s', btns=(%d,%d,%d,%d)\r\n",
                   gAppConfig.deviceName,
                   gAppConfig.hostname,
                   gAppConfig.locale,
+                  gAppConfig.displayType,
                   gAppConfig.sensorType,
                   gAppConfig.wifiSsid,
                   gAppConfig.mqttHost,
@@ -184,6 +193,7 @@ void saveAppConfig() {
     sPrefs.putString("dev_name",  gAppConfig.deviceName);
     sPrefs.putString("hostname",  gAppConfig.hostname);
     sPrefs.putString("locale",    gAppConfig.locale);
+    sPrefs.putString("disp_type", gAppConfig.displayType);
     sPrefs.putBool("flip_180",    gAppConfig.flipDisplay);
     sPrefs.putString("sensor",    gAppConfig.sensorType);
     sPrefs.putString("wifi_ssid", gAppConfig.wifiSsid);
@@ -216,6 +226,7 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     obj["device_name"]      = gAppConfig.deviceName;
     obj["hostname"]         = gAppConfig.hostname;
     obj["locale"]           = gAppConfig.locale;
+    obj["display_type"]     = gAppConfig.displayType;
     obj["flip_display"]     = gAppConfig.flipDisplay;
     obj["sensor_type"]      = gAppConfig.sensorType;
     obj["wifi_ssid"]        = gAppConfig.wifiSsid;
@@ -322,6 +333,13 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
         const char* v = obj["locale"].as<const char*>();
         if (v && (strcmp(v, "de") == 0 || strcmp(v, "en") == 0) && strcmp(v, gAppConfig.locale) != 0) {
             safeCopyStr(gAppConfig.locale, sizeof(gAppConfig.locale), v);
+            anyChanged = true;
+        }
+    }
+    if (!obj["display_type"].isNull()) {
+        const char* v = obj["display_type"].as<const char*>();
+        if (EpdProbe::isSupportedDisplayTypeConfig(v) && strcmp(v, gAppConfig.displayType) != 0) {
+            safeCopyStr(gAppConfig.displayType, sizeof(gAppConfig.displayType), v);
             anyChanged = true;
         }
     }

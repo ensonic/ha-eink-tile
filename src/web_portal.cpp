@@ -314,13 +314,20 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
             <input type="text" id="hostname" maxlength="31">
           </div>
         </div>
+        <div class="row">
+          <label>Display Language / Locale</label>
+          <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
+          <select id="locale">
+            <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
+            <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
+          </select>
+        </div>
         <div class="grid2">
           <div class="row">
-            <label>Display Language / Locale</label>
-            <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
-            <select id="locale">
-              <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
-              <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
+            <label>Display Type</label>
+            <select id="display_type">
+              <option value="auto" id="display_type_auto_opt">Auto-Detect</option>
+              <option value="e2266js0c1">VUSION 2.6&quot; BWR (E2266JS0C1)</option>
             </select>
           </div>
           <div class="row">
@@ -488,7 +495,7 @@ const TOUCH_PIN_OPTS = [
   [32, 'GPIO 32 (T9)'], [33, 'GPIO 33 (T8)']
 ];
 const BTN_GPIO_IDS = ['btn1_gpio','btn2_gpio','btn3_gpio','btn4_gpio'];
-const fields = ['device_name','hostname','locale','flip_display','sensor_type','wifi_ssid','wifi_password',
+const fields = ['device_name','hostname','locale','display_type','flip_display','sensor_type','wifi_ssid','wifi_password',
                 'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct',
                 'button_mode','btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
 
@@ -615,14 +622,22 @@ function updateStatus(d) {
       `<span class="badge-err">Sensor: N/A</span>`;
   }
 
+  const autoOpt = document.getElementById('display_type_auto_opt');
+  if (autoOpt) {
+    autoOpt.textContent = (s.display_detected && s.display_detected !== 'Unknown')
+      ? `Auto-Detect (${s.display_detected})`
+      : 'Auto-Detect';
+  }
+
   const wf = s.wifi_connected
     ? `<b>Wi-Fi:</b> ${s.ip} (${s.rssi} dBm)`
     : `<span class="badge-err"><b>AP Mode:</b> ${s.ap_ssid} (192.168.4.1)</span>`;
   const mq = s.mqtt_connected
     ? `<b>Home Assistant MQTT:</b> OK`
     : `<span class="badge-err"><b>MQTT:</b> Disconnected</span>`;
+  const dp = s.display_active ? `<br><b>Display:</b> ${s.display_active}` : '';
   const bt = s.last_button ? `<br><b>Last Button:</b> ${s.last_button}` : '';
-  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}${bt}`;
+  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}${dp}${bt}`;
 }
 
 async function saveConfig() {
@@ -789,6 +804,9 @@ WebPortal::WebPortal()
       _liveHumidValid(false),
       _liveSensorSource("None"),
       _liveMqttConnected(false),
+      _displayDetected("Unknown"),
+      _displayActive("Unknown"),
+      _displayProbeSig(""),
       _otaLatestVersion(""),
       _otaUpdateAvailable(false),
       _otaReleaseUrl(""),
@@ -907,6 +925,14 @@ void WebPortal::recordButtonEvent(const char* buttonName, const char* eventType)
     _lastButtonEvent = String(buttonName) + ": " + eventType;
 }
 
+void WebPortal::updateDisplayInfo(const char* detectedDisplay,
+                                  const char* activeDisplay,
+                                  const char* probeSignature) {
+    _displayDetected = detectedDisplay ? detectedDisplay : "Unknown";
+    _displayActive   = activeDisplay   ? activeDisplay   : "Unknown";
+    _displayProbeSig = probeSignature  ? probeSignature  : "";
+}
+
 void WebPortal::updateOtaStatus(const char* latestVersion,
                                 bool updateAvailable,
                                 const char* releaseUrl,
@@ -951,6 +977,11 @@ void WebPortal::handleGetConfig() {
     st["ip"]             = wfConn ? WiFi.localIP().toString() : "";
     st["rssi"]           = wfConn ? WiFi.RSSI() : 0;
     st["cpu_mhz"]        = getCpuFrequencyMhz();
+    st["display_detected"] = _displayDetected;
+    st["display_active"]   = _displayActive;
+    if (_displayProbeSig.length() > 0) {
+        st["display_probe"] = _displayProbeSig;
+    }
     st["ap_active"]      = _apActive;
     st["ap_ssid"]        = _apSsid;
     st["mqtt_connected"] = _liveMqttConnected;

@@ -52,6 +52,7 @@ DEFAULT_CONFIG = {
     "device_name": "HA E-Ink Tile",
     "hostname": "ha-eink-tile",
     "locale": "de",
+    "display_type": "auto",
     "flip_display": False,
     "sensor_type": "auto",
     "wifi_ssid": "",
@@ -149,6 +150,7 @@ def build_nvs_partition(cfg: dict) -> bytes:
     add_sz("dev_name", str(cfg.get("device_name", DEFAULT_CONFIG["device_name"])))
     add_sz("hostname", str(cfg.get("hostname", DEFAULT_CONFIG["hostname"])))
     add_sz("locale", str(cfg.get("locale", DEFAULT_CONFIG["locale"])))
+    add_sz("disp_type", str(cfg.get("display_type", DEFAULT_CONFIG["display_type"])))
     add_u8("flip_180", 1 if cfg.get("flip_display", False) else 0)
     add_sz("sensor", str(cfg.get("sensor_type", DEFAULT_CONFIG["sensor_type"])))
     add_sz("wifi_ssid", str(cfg.get("wifi_ssid", "")))
@@ -249,6 +251,8 @@ def parse_nvs_partition(blob: bytes) -> dict:
         cfg["hostname"] = raw_kv["hostname"]
     if "locale" in raw_kv:
         cfg["locale"] = raw_kv["locale"]
+    if "disp_type" in raw_kv:
+        cfg["display_type"] = raw_kv["disp_type"]
     if "flip_180" in raw_kv:
         cfg["flip_display"] = bool(raw_kv["flip_180"])
     if "sensor" in raw_kv:
@@ -431,6 +435,8 @@ def collect_cli_updates(args) -> dict:
         updates["hostname"] = args.hostname
     if args.locale is not None:
         updates["locale"] = args.locale
+    if args.display_type is not None:
+        updates["display_type"] = args.display_type
     if args.flip_display is not None:
         updates["flip_display"] = args.flip_display
     if args.sensor_type is not None:
@@ -507,6 +513,11 @@ def main():
     parser.add_argument("--device-name", help="Home Assistant device name")
     parser.add_argument("--hostname", help="Wi-Fi hostname")
     parser.add_argument("--locale", choices=["de", "en"], help="Display language ('de' or 'en')")
+    parser.add_argument(
+        "--display-type",
+        choices=["auto", "e2266js0c1"],
+        help="Display panel type ('auto' or 'e2266js0c1')",
+    )
     parser.add_argument(
         "--flip-display",
         action=argparse.BooleanOptionalAction,

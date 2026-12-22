@@ -4,6 +4,7 @@
 
 #include "config.h"
 #include "app_config.h"
+#include "epd_probe.h"
 #include "epd_e2266js0c1.h"
 #include "dashboard.h"
 #include "sensor_manager.h"
@@ -27,6 +28,15 @@ static uint32_t gLastSensorReadMs    = 0;
 static uint32_t gLastDashboardPollMs = 0;
 static uint32_t gLastWifiRetryMs     = 0;
 static bool     gLastMqttConnected   = false;
+static EpdProbeResult gDisplayProbe{};
+static EpdDisplayId   gActiveDisplayId = EPD_DISPLAY_E2266JS0C1;
+
+static void syncDisplayInfo() {
+    gActiveDisplayId = EpdProbe::resolveDisplayId(gAppConfig.displayType, gDisplayProbe);
+    webPortal.updateDisplayInfo(EpdProbe::displayLabel(gDisplayProbe.detectedId),
+                                EpdProbe::displayLabel(gActiveDisplayId),
+                                gDisplayProbe.signature);
+}
 
 static DashboardData buildDashboardData() {
     DashboardData data{};
@@ -120,6 +130,7 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     Serial.println("[CFG] Applying updated runtime configuration...");
     sensors.applyCalibration(gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct);
     epd.setFlipped180(gAppConfig.flipDisplay);
+    syncDisplayInfo();
     buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     WiFi.setHostname(gAppConfig.hostname);
@@ -197,6 +208,12 @@ void setup() {
 
     PowerMgmt::init();
     loadAppConfig();
+
+    gDisplayProbe = EpdProbe::probe();
+    syncDisplayInfo();
+    Serial.printf("[EPD] Active display: %s (config='%s')\r\n",
+                  EpdProbe::displayLabel(gActiveDisplayId),
+                  gAppConfig.displayType);
 
     epd.begin();
     epd.setFlipped180(gAppConfig.flipDisplay);

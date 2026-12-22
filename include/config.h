@@ -15,11 +15,12 @@
 // namespace "eink_tile" and can be configured via:
 //   1. Web UI at http://<device-ip>/ (or First-Time SoftAP http://192.168.4.1/)
 //   2. CLI / esptool provisioning: ./scripts/configure.py
-#define DEFAULT_DEVICE_NAME "HA E-Ink Tile"
-#define DEFAULT_HOSTNAME    "ha-eink-tile"
-#define DEFAULT_LOCALE      "de"
-#define DEFAULT_SENSOR_TYPE "auto"
-#define DEFAULT_MQTT_PORT   1883
+#define DEFAULT_DEVICE_NAME  "HA E-Ink Tile"
+#define DEFAULT_HOSTNAME     "ha-eink-tile"
+#define DEFAULT_LOCALE       "de"
+#define DEFAULT_DISPLAY_TYPE "auto"
+#define DEFAULT_SENSOR_TYPE  "auto"
+#define DEFAULT_MQTT_PORT    1883
 
 // ============================================================================
 // Time / NTP Configuration (Europe/Berlin CET/CEST)

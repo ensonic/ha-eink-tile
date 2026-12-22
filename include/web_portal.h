@@ -35,6 +35,9 @@ public:
                            bool mqttConnected);
 
     void recordButtonEvent(const char* buttonName, const char* eventType);
+    void updateDisplayInfo(const char* detectedDisplay,
+                           const char* activeDisplay,
+                           const char* probeSignature);
     void updateOtaStatus(const char* latestVersion,
                          bool updateAvailable,
                          const char* releaseUrl,
@@ -60,6 +63,9 @@ private:
     String _liveSensorSource;
     bool _liveMqttConnected;
     String _lastButtonEvent;
+    String _displayDetected;
+    String _displayActive;
+    String _displayProbeSig;
     String _otaLatestVersion;
     bool _otaUpdateAvailable;
     String _otaReleaseUrl;
