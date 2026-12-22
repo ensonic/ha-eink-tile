@@ -222,6 +222,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   button.red:hover { background: var(--red-dk); }
 
   #scanList { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  #scanList:empty { display: none; }
   .net-pill {
     background: var(--paper);
     border: 1px solid var(--gray-md);
