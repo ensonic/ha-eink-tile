@@ -3,7 +3,7 @@
 [![Built with PlatformIO](https://img.shields.io/badge/Built%20with-PlatformIO-E37B0D?style=flat&logo=platformio&logoColor=white)](https://platformio.org/)
 [![Built with Google Antigravity](https://img.shields.io/badge/Built%20with-Google%20Antigravity-c61e1e?style=flat&logo=google&logoColor=white)](https://antigravity.google)
 
-ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.66" 3-color (Black/White/Red) e-paper display** (`Pervasive Displays E2266JS0C1`, `296×152`) with automatic sensor detection for **`SHT40`/`SHT41`/`SHT45`**, **`AM2303`/`DHT22`**, or the display's built-in temperature sensor.
+ESP32 room climate display & Home Assistant sensor tile driving salvaged **3-color (Black/White/Red) Pervasive Displays e-paper panels** (`E2266JS0C1` 2.66" `296×152` or `E2290JS0F1` 2.90" HR `384×168`, auto-detected via SPI) with automatic sensor detection for **`SHT40`/`SHT41`/`SHT45`**, **`AM2303`/`DHT22`**, or the display's built-in temperature sensor.
 
 ![ha-eink-tile e-paper dashboard](docs/display.20261112.jpg)
 
@@ -18,6 +18,7 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 - 🔘 **Up to 4 Optional Buttons (Mechanical or Capacitive Touch):** Configurable via Web UI or CLI (`--button-mode gpio|touch`, with duplicate-pin protection), supporting either active-low pushbuttons (`INPUT_PULLUP` on `4, 16, 17, 18, 19, 23, 33`) or zero-resistor ESP32 native capacitive touch pads/split-pins (`touchRead()` on `4, 12, 32, 33` with auto-calibrating baseline drift tracking), emitting debounced `short_press` and `long_press` (`≥ 600 ms`) MQTT events.
 - 🔐 **Zero Hardcoded Secrets & Web OTA:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and survive firmware updates via Web UI OTA (`v1.2.0+`), PlatformIO, or `esptool.py`.
 - ❄️ **Low-Heat Power Profile (`v1.4.0+`):** Runs the ESP32 at `80 MHz` with Wi-Fi `MAX_MODEM` sleep, `15 dBm` TX power, and throttled idle polling to reduce enclosure self-heating (~1.1 °C lower at the onboard sensor), automatically boosting to `240 MHz` + `WIFI_PS_NONE` during OTA checks and firmware flashing.
+- 🖥️ **Multi-Panel Auto-Detection (`v1.5.0+`):** Safe half-duplex SPI display probe automatically identifies **`E2266JS0C1`** (2.66" BWR, `296×152`, 80-byte `0C` LUTs) and **`E2290JS0F1`** (2.90" HR BWR, `384×168`, 56-byte `0F` LUTs), adapts the responsive dashboard geometry, and reports the detected `<Panel> + <Sensor>` combination dynamically in Home Assistant.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
 
 ## Hardware
@@ -25,8 +26,9 @@ ESP32 room climate display & Home Assistant sensor tile driving a salvaged **2.6
 - **[Waveshare E-Paper ESP32 Driver Board](https://www.waveshare.com/wiki/E-Paper_ESP32_Driver_Board)**
   - Set the onboard **`A/B` display current-sense switch to `A`** (`0.47 Ω`, required by the `E2266JS0C1` booster circuit).
   - Connects directly via the onboard 24-pin FPC connector (`SCK=13`, `MOSI=14`, `CS=15`, `BUSY=25`, `RST=26`, `DC=27`).
-- **2.66" 3-Color BWR E-Paper Panel (`Pervasive Displays E2266JS0C1` / `SE2266JS0C1`, `152×296`)**
-  - Salvaged from a second-hand supermarket electronic shelf label (*VUSION 2.6 BWR GU440, Model EDG2-0260-A*), disassembled to reuse only the bare panel.
+- **3-Color BWR E-Paper Panel (auto-detected via SPI, or selectable in Web UI / CLI):**
+  - **2.66" BWR (`Pervasive Displays E2266JS0C1` / `SE2266JS0C1`, `152×296`)** — salvaged from a *VUSION 2.6 BWR GU440 (EDG2-0260-A)* shelf label
+  - **2.90" High-Res BWR (`Pervasive Displays E2290JS0F1` / `SE2290JS0F1`, `168×384`)** — salvaged from a *VUSION 2.9 BWR* shelf label
 - **Temperature & Humidity Sensor (optional — auto-detected):**
   - **Sensirion `SHT40` / `SHT41` / `SHT45`** I²C breakout *(recommended)*
   - **or `AM2303` / `DHT22`** 1-Wire sensor
