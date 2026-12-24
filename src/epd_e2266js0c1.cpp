@@ -90,6 +90,74 @@ static const uint8_t kLut24Tone3Aa[80] = {
     0,0,0,0,0,0,0,0
 };
 
+// ============================================================================
+// Pervasive Displays E2290JS0F1 (0F driver) 56-byte LUT format (8 rows x 7 bytes,
+// verified from E2290JS0F1 OTP 0xA2):
+//   Row (7 bytes): {RP, PhaseA, PhaseB, PhaseC, PhaseD, SR_AB, SR_CD}
+//   Each Phase byte packs [Level(7:6) | DurationFrames(5:0)]:
+//     0x00 = 0V (hold), 0x40 = VDH (+15V, Black), 0x80 = VDL (-15V, White), 0xC0 = VDHR (Red)
+//   Total frames per row = RP * ((T_A + T_B) * SR_AB + (T_C + T_D) * SR_CD)
+// ============================================================================
+static const uint8_t kLut0F_20VcomFast[56] = {
+    0x01, 0x1c, 0x00, 0x02, 0x00, 0x01, 0x01,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_21WWFast[56] = {
+    0x01, 0x1c, 0x00, 0x02, 0x00, 0x01, 0x01,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_22BWFast[56] = {
+    0x01, 0x9c, 0x00, 0x02, 0x00, 0x01, 0x01, // 28f VDL (-15V, White) + 2f 0V
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_23WBFast[56] = {
+    0x01, 0x56, 0x06, 0x02, 0x00, 0x01, 0x01, // 22f VDH (+15V, Black) + 8f 0V
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_24BBFast[56] = {
+    0x01, 0x1c, 0x00, 0x42, 0x00, 0x01, 0x01, // 28f 0V + 2f VDH (+15V, Black keeper)
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_20VcomAa[56] = {
+    0x01, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x01,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_21HoldAa[56] = {
+    0x01, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x01,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_22Tone1Aa[56] = {
+    0x01, 0x43, 0x09, 0x00, 0x00, 0x01, 0x01, // 3f VDH (+15V) + 9f 0V -> Light Gray / Dark Red
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_23Tone2Aa[56] = {
+    0x01, 0x47, 0x05, 0x00, 0x00, 0x01, 0x01, // 7f VDH (+15V) + 5f 0V -> Dark Gray
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
+static const uint8_t kLut0F_24Tone3Aa[56] = {
+    0x01, 0x84, 0x08, 0x00, 0x00, 0x01, 0x01, // 4f VDL (-15V) + 8f 0V -> Light Red / Pink
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,  0,0,0,0,0,0,0,  0,0,0,0,0,0,0
+};
+
 EpdE2266JS0C1::EpdE2266JS0C1()
     : _displayId(EPD_DISPLAY_E2266JS0C1),
       _physWidth(152),
@@ -487,19 +555,35 @@ void EpdE2266JS0C1::sendIndexData(uint8_t index, const uint8_t* data, uint32_t s
 }
 
 void EpdE2266JS0C1::loadFastDifferentialLut() {
-    sendIndexData(0x20, kLut20VcomFast, sizeof(kLut20VcomFast));
-    sendIndexData(0x21, kLut21WWFast,   sizeof(kLut21WWFast));
-    sendIndexData(0x22, kLut22BWFast,   sizeof(kLut22BWFast));
-    sendIndexData(0x23, kLut23WBFast,   sizeof(kLut23WBFast));
-    sendIndexData(0x24, kLut24BBFast,   sizeof(kLut24BBFast));
+    if (_displayId == EPD_DISPLAY_E2290JS0F1) {
+        sendIndexData(0x20, kLut0F_20VcomFast, sizeof(kLut0F_20VcomFast));
+        sendIndexData(0x21, kLut0F_21WWFast,   sizeof(kLut0F_21WWFast));
+        sendIndexData(0x22, kLut0F_22BWFast,   sizeof(kLut0F_22BWFast));
+        sendIndexData(0x23, kLut0F_23WBFast,   sizeof(kLut0F_23WBFast));
+        sendIndexData(0x24, kLut0F_24BBFast,   sizeof(kLut0F_24BBFast));
+    } else {
+        sendIndexData(0x20, kLut20VcomFast, sizeof(kLut20VcomFast));
+        sendIndexData(0x21, kLut21WWFast,   sizeof(kLut21WWFast));
+        sendIndexData(0x22, kLut22BWFast,   sizeof(kLut22BWFast));
+        sendIndexData(0x23, kLut23WBFast,   sizeof(kLut23WBFast));
+        sendIndexData(0x24, kLut24BBFast,   sizeof(kLut24BBFast));
+    }
 }
 
 void EpdE2266JS0C1::loadAaPass2Lut() {
-    sendIndexData(0x20, kLut20VcomAa,  sizeof(kLut20VcomAa));
-    sendIndexData(0x21, kLut21HoldAa,  sizeof(kLut21HoldAa));
-    sendIndexData(0x22, kLut22Tone1Aa, sizeof(kLut22Tone1Aa));
-    sendIndexData(0x23, kLut23Tone2Aa, sizeof(kLut23Tone2Aa));
-    sendIndexData(0x24, kLut24Tone3Aa, sizeof(kLut24Tone3Aa));
+    if (_displayId == EPD_DISPLAY_E2290JS0F1) {
+        sendIndexData(0x20, kLut0F_20VcomAa,  sizeof(kLut0F_20VcomAa));
+        sendIndexData(0x21, kLut0F_21HoldAa,  sizeof(kLut0F_21HoldAa));
+        sendIndexData(0x22, kLut0F_22Tone1Aa, sizeof(kLut0F_22Tone1Aa));
+        sendIndexData(0x23, kLut0F_23Tone2Aa, sizeof(kLut0F_23Tone2Aa));
+        sendIndexData(0x24, kLut0F_24Tone3Aa, sizeof(kLut0F_24Tone3Aa));
+    } else {
+        sendIndexData(0x20, kLut20VcomAa,  sizeof(kLut20VcomAa));
+        sendIndexData(0x21, kLut21HoldAa,  sizeof(kLut21HoldAa));
+        sendIndexData(0x22, kLut22Tone1Aa, sizeof(kLut22Tone1Aa));
+        sendIndexData(0x23, kLut23Tone2Aa, sizeof(kLut23Tone2Aa));
+        sendIndexData(0x24, kLut24Tone3Aa, sizeof(kLut24Tone3Aa));
+    }
 }
 
 bool EpdE2266JS0C1::startUpdate(int8_t ambientTempC, bool fastMode) {
