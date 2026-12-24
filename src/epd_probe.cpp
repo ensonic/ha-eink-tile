@@ -138,16 +138,23 @@ EpdProbeResult probe() {
         bool flgValid = (res.flg != 0xFF && res.flg != 0x00);
         bool otpHasData = !isAllSameByte(res.otp, sizeof(res.otp), 0xFF) &&
                           !isAllSameByte(res.otp, sizeof(res.otp), 0x00);
-        bool otpMagic = (res.otp[1] == 0xA5 && res.otp[2] == 0xA5);
+        bool otpMagic0C = (res.otp[1] == 0xA5 && res.otp[2] == 0xA5);
+        bool otpMagic0F = (res.otp[1] == 0xA5 && res.otp[2] == 0x01 && res.otp[3] == 0x03 &&
+                           res.otp[4] == 0x05 && res.otp[5] == 0x07);
         uint16_t otpW = res.otp[11];
         uint16_t otpH = ((uint16_t)res.otp[12] << 8) | res.otp[13];
         res.responded = revValid && (flgValid || otpHasData);
 
-        if (otpMagic) {
+        if (otpMagic0C) {
             snprintf(res.signature, sizeof(res.signature),
                      "iTC REV=%02X%02X FLG=%02X PSR=%02X %ux%u",
                      res.rev[0], res.rev[1], res.flg, res.otp[3],
                      (unsigned)otpW, (unsigned)otpH);
+        } else if (otpMagic0F) {
+            snprintf(res.signature, sizeof(res.signature),
+                     "iTC-0F REV=%02X%02X FLG=%02X OTP=%02X%02X%02X%02X",
+                     res.rev[0], res.rev[1], res.flg,
+                     res.otp[1], res.otp[2], res.otp[3], res.otp[4]);
         } else {
             snprintf(res.signature, sizeof(res.signature),
                      "iTC REV=%02X%02X FLG=%02X OTP=%02X%02X%02X%02X",
@@ -165,8 +172,13 @@ EpdProbeResult probe() {
         // Identify Pervasive Displays E2266JS0C1 (2.66" BWR, 152x296):
         //   REV=0001, OTP magic=A5 A5, PSR=CF (3-color BWR), resolution=152x296 (0x98, 0x0128)
         if (res.responded && res.rev[0] == 0x00 && res.rev[1] == 0x01 &&
-            otpMagic && res.otp[3] == 0xCF && otpW == 152 && otpH == 296) {
+            otpMagic0C && res.otp[3] == 0xCF && otpW == 152 && otpH == 296) {
             res.detectedId = EPD_DISPLAY_E2266JS0C1;
+        }
+        // Identify Pervasive Displays E2290JS0F1 (2.90" HR BWR, 168x384):
+        //   REV=FF41, FLG=13, OTP[1..5]=A5 01 03 05 07 (0F temperature table header)
+        else if (res.responded && res.rev[0] == 0xFF && res.rev[1] == 0x41 && otpMagic0F) {
+            res.detectedId = EPD_DISPLAY_E2290JS0F1;
         }
     } else {
         // Possible Solomon Systech SSD168x family (BUSY active-HIGH) or no panel attached
@@ -192,6 +204,7 @@ EpdProbeResult probe() {
 const char* displayKey(EpdDisplayId id) {
     switch (id) {
         case EPD_DISPLAY_E2266JS0C1: return "e2266js0c1";
+        case EPD_DISPLAY_E2290JS0F1: return "e2290js0f1";
         default:                     return "unknown";
     }
 }
@@ -199,6 +212,7 @@ const char* displayKey(EpdDisplayId id) {
 const char* displayLabel(EpdDisplayId id) {
     switch (id) {
         case EPD_DISPLAY_E2266JS0C1: return "VUSION 2.6\" BWR (E2266JS0C1)";
+        case EPD_DISPLAY_E2290JS0F1: return "VUSION 2.9\" BWR (E2290JS0F1)";
         default:                     return "Unknown";
     }
 }
@@ -206,17 +220,19 @@ const char* displayLabel(EpdDisplayId id) {
 bool isSupportedDisplayTypeConfig(const char* value) {
     if (!value) return false;
     return (strcmp(value, "auto") == 0) ||
-           (strcmp(value, "e2266js0c1") == 0);
+           (strcmp(value, "e2266js0c1") == 0) ||
+           (strcmp(value, "e2290js0f1") == 0);
 }
 
 EpdDisplayId resolveDisplayId(const char* configuredType, const EpdProbeResult& probe) {
-    if (configuredType && strcmp(configuredType, "e2266js0c1") == 0) {
-        return EPD_DISPLAY_E2266JS0C1;
+    if (configuredType) {
+        if (strcmp(configuredType, "e2266js0c1") == 0) return EPD_DISPLAY_E2266JS0C1;
+        if (strcmp(configuredType, "e2290js0f1") == 0) return EPD_DISPLAY_E2290JS0F1;
     }
     if (probe.detectedId != EPD_DISPLAY_UNKNOWN) {
         return probe.detectedId;
     }
-    // Safe fallback to the confirmed driver if probe did not recognize the panel
+    // Safe fallback to the default confirmed driver if probe did not recognize the panel
     return EPD_DISPLAY_E2266JS0C1;
 }
 

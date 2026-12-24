@@ -31,11 +31,22 @@ static bool     gLastMqttConnected   = false;
 static EpdProbeResult gDisplayProbe{};
 static EpdDisplayId   gActiveDisplayId = EPD_DISPLAY_E2266JS0C1;
 
+static void syncDeviceModel() {
+    String model = EpdProbe::displayLabel(gActiveDisplayId);
+    const char* src = sensors.sourceName();
+    if (src && strcmp(src, "None") != 0) {
+        model += " + ";
+        model += src;
+    }
+    haMqtt.setDeviceModel(model);
+}
+
 static void syncDisplayInfo() {
     gActiveDisplayId = EpdProbe::resolveDisplayId(gAppConfig.displayType, gDisplayProbe);
     webPortal.updateDisplayInfo(EpdProbe::displayLabel(gDisplayProbe.detectedId),
                                 EpdProbe::displayLabel(gActiveDisplayId),
                                 gDisplayProbe.signature);
+    syncDeviceModel();
 }
 
 static DashboardData buildDashboardData() {
@@ -62,6 +73,7 @@ static DashboardData buildDashboardData() {
 }
 
 static void syncLiveTelemetry() {
+    syncDeviceModel();
     haMqtt.publishState(sensors.temperatureC(),
                         sensors.tempValid(),
                         sensors.humidityPct(),
@@ -131,6 +143,7 @@ static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     sensors.applyCalibration(gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct);
     epd.setFlipped180(gAppConfig.flipDisplay);
     syncDisplayInfo();
+    epd.setDisplayId(gActiveDisplayId);
     buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     WiFi.setHostname(gAppConfig.hostname);
@@ -203,7 +216,7 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\r\n==================================================");
-    Serial.println("HA E-Ink Tile v" FW_VERSION " (2.66\" BWR + Home Assistant)");
+    Serial.println("HA E-Ink Tile v" FW_VERSION " (E-Paper + Home Assistant)");
     Serial.println("==================================================");
 
     PowerMgmt::init();
@@ -215,7 +228,7 @@ void setup() {
                   EpdProbe::displayLabel(gActiveDisplayId),
                   gAppConfig.displayType);
 
-    epd.begin();
+    epd.begin(gActiveDisplayId);
     epd.setFlipped180(gAppConfig.flipDisplay);
     sensors.begin(epd);
     buttons.begin(onButtonEvent);

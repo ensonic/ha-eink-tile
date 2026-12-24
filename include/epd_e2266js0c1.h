@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
+#include "epd_probe.h"
 
 // Waveshare E-Paper ESP32 Driver Board default pins
 #define EPD_SCK_PIN   13
@@ -12,11 +13,12 @@
 #define EPD_RST_PIN   26
 #define EPD_DC_PIN    27
 
-// Pervasive Displays E2266JS0C1 physical & logical dimensions
+// Default panel geometry macros kept for backwards compatibility;
+// runtime geometry is exposed via epd.width() / epd.height().
 #define EPD_PHYS_WIDTH    152
 #define EPD_PHYS_HEIGHT   296
-#define EPD_WIDTH         296   // Landscape width
-#define EPD_HEIGHT        152   // Landscape height
+#define EPD_WIDTH         296   // Landscape width (E2266JS0C1)
+#define EPD_HEIGHT        152   // Landscape height (E2266JS0C1)
 #define EPD_BUF_SIZE      ((EPD_PHYS_WIDTH * EPD_PHYS_HEIGHT) / 8) // 5624 bytes
 
 // Tone values for Pass-2 shaping LUTs (0x21..0x24):
@@ -43,11 +45,18 @@ public:
     };
 
     EpdE2266JS0C1();
+    ~EpdE2266JS0C1();
 
-    void begin();
+    void begin(EpdDisplayId displayId = EPD_DISPLAY_E2266JS0C1);
+    void setDisplayId(EpdDisplayId displayId);
     void clear();
 
-    // Rotate logical 296x152 display output by 180 degrees (useful when mounting
+    EpdDisplayId displayId() const { return _displayId; }
+    int width() const { return _width; }
+    int height() const { return _height; }
+    uint32_t bufSize() const { return _bufSize; }
+
+    // Rotate logical landscape display output by 180 degrees (useful when mounting
     // the panel with the FPC ribbon exiting on the opposite side).
     void setFlipped180(bool flipped);
     bool isFlipped180() const { return _flipped180; }
@@ -57,11 +66,11 @@ public:
     // Returns false if the display state machine is currently busy or readback is invalid.
     bool readInternalTemperatureC(float& outTempC);
 
-    // 296x152 1-bit canvases (pixel value 1 = ink active, 0 = white/transparent)
-    GFXcanvas1& blackCanvas() { return _blackCanvas; }
-    GFXcanvas1& redCanvas()   { return _redCanvas; }
+    // Logical landscape 1-bit canvases (pixel value 1 = ink active, 0 = white/transparent)
+    GFXcanvas1& blackCanvas() { return *_blackCanvas; }
+    GFXcanvas1& redCanvas()   { return *_redCanvas; }
 
-    // Set/query Pass-2 anti-aliasing tone (0..3) at landscape coordinates (x in 0..295, y in 0..151)
+    // Set/query Pass-2 anti-aliasing tone (0..3) at landscape coordinates (x in 0..width-1, y in 0..height-1)
     void setPixelTone(int x, int y, uint8_t tone0to3);
     uint8_t getPixelTone(int x, int y) const;
 
@@ -82,20 +91,29 @@ public:
     State state() const { return _state; }
 
 private:
-    GFXcanvas1 _blackCanvas;
-    GFXcanvas1 _redCanvas;
+    EpdDisplayId _displayId;
+    int      _physWidth;
+    int      _physHeight;
+    int      _width;
+    int      _height;
+    uint32_t _bufSize;
+    uint8_t  _psrFull[2];
+    uint8_t  _psrFast[2];
 
-    uint8_t _blackBuf[EPD_BUF_SIZE];
-    uint8_t _redBuf[EPD_BUF_SIZE];
-    uint8_t _prevBlackBuf[EPD_BUF_SIZE];
+    GFXcanvas1* _blackCanvas;
+    GFXcanvas1* _redCanvas;
 
-    // Pass-2 2bpp tone buffers for the current frame, previous frame, and active delta
-    uint8_t _aaBuf10[EPD_BUF_SIZE];
-    uint8_t _aaBuf13[EPD_BUF_SIZE];
-    uint8_t _prevAaBuf10[EPD_BUF_SIZE];
-    uint8_t _prevAaBuf13[EPD_BUF_SIZE];
-    uint8_t _activeAa10[EPD_BUF_SIZE];
-    uint8_t _activeAa13[EPD_BUF_SIZE];
+    // Single contiguous slab storing all 9 frame/AA bit-planes (allocated for active _bufSize)
+    uint8_t* _planeSlab;
+    uint8_t* _blackBuf;
+    uint8_t* _redBuf;
+    uint8_t* _prevBlackBuf;
+    uint8_t* _aaBuf10;
+    uint8_t* _aaBuf13;
+    uint8_t* _prevAaBuf10;
+    uint8_t* _prevAaBuf13;
+    uint8_t* _activeAa10;
+    uint8_t* _activeAa13;
 
     State _state;
     uint32_t _stateStartMs;
@@ -107,6 +125,8 @@ private:
     bool _flipped180;
     SPISettings _spiSettings;
 
+    void allocateBuffersForDisplay(EpdDisplayId displayId);
+    void freeBuffers();
     void mapLandscapeToPhysical(int x, int y, uint32_t& z, uint8_t& bitMask) const;
     void packCanvasesToBuffers();
     void loadFastDifferentialLut();

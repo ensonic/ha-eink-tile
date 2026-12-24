@@ -91,8 +91,26 @@ static const uint8_t kLut24Tone3Aa[80] = {
 };
 
 EpdE2266JS0C1::EpdE2266JS0C1()
-    : _blackCanvas(EPD_WIDTH, EPD_HEIGHT),
-      _redCanvas(EPD_WIDTH, EPD_HEIGHT),
+    : _displayId(EPD_DISPLAY_E2266JS0C1),
+      _physWidth(152),
+      _physHeight(296),
+      _width(296),
+      _height(152),
+      _bufSize(5624),
+      _psrFull{0xcf, 0x8d},
+      _psrFast{0xff, 0x8d},
+      _blackCanvas(nullptr),
+      _redCanvas(nullptr),
+      _planeSlab(nullptr),
+      _blackBuf(nullptr),
+      _redBuf(nullptr),
+      _prevBlackBuf(nullptr),
+      _aaBuf10(nullptr),
+      _aaBuf13(nullptr),
+      _prevAaBuf10(nullptr),
+      _prevAaBuf13(nullptr),
+      _activeAa10(nullptr),
+      _activeAa13(nullptr),
       _state(STATE_IDLE),
       _stateStartMs(0),
       _ambientTempC(25),
@@ -102,18 +120,82 @@ EpdE2266JS0C1::EpdE2266JS0C1()
       _hasPrevFrame(false),
       _flipped180(false),
       _spiSettings(4000000, MSBFIRST, SPI_MODE0) {
-    memset(_blackBuf, 0x00, EPD_BUF_SIZE);
-    memset(_redBuf, 0x00, EPD_BUF_SIZE);
-    memset(_prevBlackBuf, 0x00, EPD_BUF_SIZE);
-    memset(_aaBuf10, 0x00, EPD_BUF_SIZE);
-    memset(_aaBuf13, 0x00, EPD_BUF_SIZE);
-    memset(_prevAaBuf10, 0x00, EPD_BUF_SIZE);
-    memset(_prevAaBuf13, 0x00, EPD_BUF_SIZE);
-    memset(_activeAa10, 0x00, EPD_BUF_SIZE);
-    memset(_activeAa13, 0x00, EPD_BUF_SIZE);
 }
 
-void EpdE2266JS0C1::begin() {
+EpdE2266JS0C1::~EpdE2266JS0C1() {
+    freeBuffers();
+}
+
+void EpdE2266JS0C1::freeBuffers() {
+    delete _blackCanvas;
+    delete _redCanvas;
+    delete[] _planeSlab;
+    _blackCanvas  = nullptr;
+    _redCanvas    = nullptr;
+    _planeSlab    = nullptr;
+    _blackBuf     = nullptr;
+    _redBuf       = nullptr;
+    _prevBlackBuf = nullptr;
+    _aaBuf10      = nullptr;
+    _aaBuf13      = nullptr;
+    _prevAaBuf10  = nullptr;
+    _prevAaBuf13  = nullptr;
+    _activeAa10   = nullptr;
+    _activeAa13   = nullptr;
+}
+
+void EpdE2266JS0C1::allocateBuffersForDisplay(EpdDisplayId displayId) {
+    if (displayId == EPD_DISPLAY_E2290JS0F1) {
+        _displayId  = EPD_DISPLAY_E2290JS0F1;
+        _physWidth  = 168;
+        _physHeight = 384;
+        _width      = 384;
+        _height     = 168;
+        _psrFull[0] = 0xcf;
+        _psrFull[1] = 0x89;
+        _psrFast[0] = 0xff;
+        _psrFast[1] = 0x89;
+    } else {
+        _displayId  = EPD_DISPLAY_E2266JS0C1;
+        _physWidth  = 152;
+        _physHeight = 296;
+        _width      = 296;
+        _height     = 152;
+        _psrFull[0] = 0xcf;
+        _psrFull[1] = 0x8d;
+        _psrFast[0] = 0xff;
+        _psrFast[1] = 0x8d;
+    }
+    _bufSize = (uint32_t)(_physWidth * _physHeight) / 8;
+
+    freeBuffers();
+    _blackCanvas = new GFXcanvas1(_width, _height);
+    _redCanvas   = new GFXcanvas1(_width, _height);
+    _planeSlab   = new uint8_t[9U * _bufSize];
+    memset(_planeSlab, 0x00, 9U * _bufSize);
+
+    _blackBuf     = _planeSlab + 0U * _bufSize;
+    _redBuf       = _planeSlab + 1U * _bufSize;
+    _prevBlackBuf = _planeSlab + 2U * _bufSize;
+    _aaBuf10      = _planeSlab + 3U * _bufSize;
+    _aaBuf13      = _planeSlab + 4U * _bufSize;
+    _prevAaBuf10  = _planeSlab + 5U * _bufSize;
+    _prevAaBuf13  = _planeSlab + 6U * _bufSize;
+    _activeAa10   = _planeSlab + 7U * _bufSize;
+    _activeAa13   = _planeSlab + 8U * _bufSize;
+    _hasPrevFrame = false;
+
+    Serial.printf("[EPD] Configured %s (%dx%d landscape, %lu B/plane, PSR={0x%02X,0x%02X}, freeHeap=%lu B)\r\n",
+                  EpdProbe::displayLabel(_displayId),
+                  _width, _height,
+                  (unsigned long)_bufSize,
+                  _psrFull[0], _psrFull[1],
+                  (unsigned long)ESP.getFreeHeap());
+}
+
+void EpdE2266JS0C1::begin(EpdDisplayId displayId) {
+    allocateBuffersForDisplay(displayId);
+
     pinMode(EPD_BUSY_PIN, INPUT);
     pinMode(EPD_RST_PIN, OUTPUT);
     digitalWrite(EPD_RST_PIN, HIGH);
@@ -123,6 +205,21 @@ void EpdE2266JS0C1::begin() {
     digitalWrite(EPD_CS_PIN, HIGH);
 
     SPI.begin(EPD_SCK_PIN, -1, EPD_MOSI_PIN, -1);
+    clear();
+}
+
+void EpdE2266JS0C1::setDisplayId(EpdDisplayId displayId) {
+    if (displayId == EPD_DISPLAY_UNKNOWN) {
+        displayId = EPD_DISPLAY_E2266JS0C1;
+    }
+    if (displayId == _displayId && _planeSlab != nullptr) {
+        return;
+    }
+    if (_state != STATE_IDLE) {
+        Serial.println("[EPD] Display type changed while busy; rebooting to reallocate cleanly.");
+        return;
+    }
+    allocateBuffersForDisplay(displayId);
     clear();
 }
 
@@ -250,10 +347,11 @@ bool EpdE2266JS0C1::readInternalTemperatureC(float& outTempC) {
 }
 
 void EpdE2266JS0C1::clear() {
-    _blackCanvas.fillScreen(0);
-    _redCanvas.fillScreen(0);
-    memset(_aaBuf10, 0x00, EPD_BUF_SIZE);
-    memset(_aaBuf13, 0x00, EPD_BUF_SIZE);
+    if (!_blackCanvas || !_redCanvas || !_planeSlab) return;
+    _blackCanvas->fillScreen(0);
+    _redCanvas->fillScreen(0);
+    memset(_aaBuf10, 0x00, _bufSize);
+    memset(_aaBuf13, 0x00, _bufSize);
 }
 
 void EpdE2266JS0C1::setFlipped180(bool flipped) {
@@ -264,14 +362,14 @@ void EpdE2266JS0C1::setFlipped180(bool flipped) {
 }
 
 void EpdE2266JS0C1::mapLandscapeToPhysical(int x, int y, uint32_t& z, uint8_t& bitMask) const {
-    int physX = _flipped180 ? (EPD_WIDTH - 1) - x : x;
-    int physY = _flipped180 ? y : (EPD_PHYS_WIDTH - 1) - y;
+    int physX = _flipped180 ? (_width - 1) - x : x;
+    int physY = _flipped180 ? y : (_physWidth - 1) - y;
     bitMask   = 1 << (7 - (physY & 7));
-    z         = (uint32_t)physX * (EPD_PHYS_WIDTH / 8) + (physY >> 3);
+    z         = (uint32_t)physX * (uint32_t)(_physWidth / 8) + (uint32_t)(physY >> 3);
 }
 
 void EpdE2266JS0C1::setPixelTone(int x, int y, uint8_t tone0to3) {
-    if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return;
+    if (!_planeSlab || x < 0 || x >= _width || y < 0 || y >= _height) return;
     uint32_t z;
     uint8_t  bitMask;
     mapLandscapeToPhysical(x, y, z, bitMask);
@@ -284,7 +382,7 @@ void EpdE2266JS0C1::setPixelTone(int x, int y, uint8_t tone0to3) {
 }
 
 uint8_t EpdE2266JS0C1::getPixelTone(int x, int y) const {
-    if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return TONE_NONE;
+    if (!_planeSlab || x < 0 || x >= _width || y < 0 || y >= _height) return TONE_NONE;
     uint32_t z;
     uint8_t  bitMask;
     mapLandscapeToPhysical(x, y, z, bitMask);
@@ -296,34 +394,36 @@ uint8_t EpdE2266JS0C1::getPixelTone(int x, int y) const {
 }
 
 void EpdE2266JS0C1::drawGrayPixel(int x, int y, uint8_t grayTone) {
-    if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return;
-    _blackCanvas.drawPixel(x, y, 0);
-    _redCanvas.drawPixel(x, y, 0);
+    if (!_blackCanvas || !_redCanvas || x < 0 || x >= _width || y < 0 || y >= _height) return;
+    _blackCanvas->drawPixel(x, y, 0);
+    _redCanvas->drawPixel(x, y, 0);
     setPixelTone(x, y, grayTone);
 }
 
 void EpdE2266JS0C1::drawRedShadePixel(int x, int y, uint8_t redTone) {
-    if (x < 0 || x >= EPD_WIDTH || y < 0 || y >= EPD_HEIGHT) return;
-    _blackCanvas.drawPixel(x, y, 0);
-    _redCanvas.drawPixel(x, y, 1); // Pass 1 establishes Red; Pass 2 shapes into Pink or Dark Red
+    if (!_blackCanvas || !_redCanvas || x < 0 || x >= _width || y < 0 || y >= _height) return;
+    _blackCanvas->drawPixel(x, y, 0);
+    _redCanvas->drawPixel(x, y, 1); // Pass 1 establishes Red; Pass 2 shapes into Pink or Dark Red
     setPixelTone(x, y, redTone);
 }
 
 void EpdE2266JS0C1::packCanvasesToBuffers() {
-    memset(_blackBuf, 0x00, EPD_BUF_SIZE);
-    memset(_redBuf, 0x00, EPD_BUF_SIZE);
+    memset(_blackBuf, 0x00, _bufSize);
+    memset(_redBuf, 0x00, _bufSize);
 
-    // Map landscape (x in 0..295, y in 0..151) to physical E2266JS0C1 buffer (0° or 180° flipped)
-    for (int y = 0; y < EPD_HEIGHT; y++) {
-        int physY       = _flipped180 ? y : (EPD_PHYS_WIDTH - 1) - y;
+    uint32_t bytesPerRow = (uint32_t)(_physWidth / 8);
+
+    // Map landscape (x in 0..width-1, y in 0..height-1) to physical buffer (0° or 180° flipped)
+    for (int y = 0; y < _height; y++) {
+        int physY       = _flipped180 ? y : (_physWidth - 1) - y;
         uint8_t bitMask = 1 << (7 - (physY & 7));
-        uint32_t byteY  = (physY >> 3);
+        uint32_t byteY  = (uint32_t)(physY >> 3);
 
-        for (int x = 0; x < EPD_WIDTH; x++) {
-            int physX    = _flipped180 ? (EPD_WIDTH - 1) - x : x;
-            uint32_t z   = (uint32_t)physX * (EPD_PHYS_WIDTH / 8) + byteY;
-            bool isRed   = _redCanvas.getPixel(x, y);
-            bool isBlack = _blackCanvas.getPixel(x, y);
+        for (int x = 0; x < _width; x++) {
+            int physX    = _flipped180 ? (_width - 1) - x : x;
+            uint32_t z   = (uint32_t)physX * bytesPerRow + byteY;
+            bool isRed   = _redCanvas->getPixel(x, y);
+            bool isBlack = _blackCanvas->getPixel(x, y);
 
             // Red takes precedence if both are set; otherwise Black; otherwise White (0,0)
             if (isRed) {
@@ -421,7 +521,7 @@ bool EpdE2266JS0C1::startUpdate(int8_t ambientTempC, bool fastMode) {
 
     // Ensure solid core pixels do not simultaneously carry AA sub-pulses unless they are
     // intentional shaded-Red pixels (_redBuf == 1 with TONE_RED_DARK or TONE_RED_LIGHT).
-    for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) {
+    for (uint32_t i = 0; i < _bufSize; i++) {
         _aaBuf10[i] &= ~_blackBuf[i];
         _aaBuf13[i] &= ~_blackBuf[i];
     }
@@ -433,7 +533,7 @@ bool EpdE2266JS0C1::startUpdate(int8_t ambientTempC, bool fastMode) {
     //   (outside Red regions) are shaped, while unchanged Grayscale logos/digits and Red shades
     //   are held at 0V in both Pass 1 and Pass 2 so they never drift or darken.
     uint8_t anyAa = 0;
-    for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) {
+    for (uint32_t i = 0; i < _bufSize; i++) {
         if (!_fastMode) {
             _activeAa10[i] = _aaBuf10[i];
             _activeAa13[i] = _aaBuf13[i];
@@ -449,7 +549,8 @@ bool EpdE2266JS0C1::startUpdate(int8_t ambientTempC, bool fastMode) {
     }
     _needsAaPass2 = (anyAa != 0);
 
-    Serial.printf("[EPD] Starting E2266JS0C1 %s refresh (temp comp = %d C, AA Pass2 = %s)...\r\n",
+    Serial.printf("[EPD] Starting %s %s refresh (temp comp = %d C, AA Pass2 = %s)...\r\n",
+                  EpdProbe::displayKey(_displayId),
                   _fastMode ? "FAST B/W" : "FULL 3-color",
                   _ambientTempC,
                   _needsAaPass2 ? "yes" : "no");
@@ -479,42 +580,39 @@ void EpdE2266JS0C1::loop() {
             if (elapsed >= 5 && (busyHigh || elapsed > 2000)) {
                 if (_inAaPass2) {
                     // Pass-2 Anti-Aliasing shaping pass (~350 ms):
-                    // Uses 4-state register LUT mode (PSR = {0xFF, 0x8D}) to apply short sub-pulses
+                    // Uses 4-state register LUT mode to apply short sub-pulses
                     // for Light Gray (0x22), Dark Gray (0x23), Dark Red (0x22 on Red), and Light Red (0x24 on Red).
                     sendCommandData8(0xe5, (uint8_t)_ambientTempC);
                     sendCommandData8(0xe0, 0x02);
-                    const uint8_t psrAa[2] = {0xff, 0x8d};
-                    sendIndexData(0x00, psrAa, sizeof(psrAa));
+                    sendIndexData(0x00, _psrFast, sizeof(_psrFast));
 
                     loadAaPass2Lut();
 
                     sendCommandData8(0x50, 0x27);
-                    sendIndexData(0x10, _activeAa10, EPD_BUF_SIZE);
-                    sendIndexData(0x13, _activeAa13, EPD_BUF_SIZE);
+                    sendIndexData(0x10, _activeAa10, _bufSize);
+                    sendIndexData(0x13, _activeAa13, _bufSize);
                     sendCommandData8(0x50, 0x07);
                 } else if (!_fastMode) {
-                    // Full 3-color BWR refresh using factory OTP LUT (PSR = {0xCF, 0x8D})
+                    // Full 3-color BWR refresh using factory OTP LUT
                     sendCommandData8(0xe5, (uint8_t)_ambientTempC);
                     sendCommandData8(0xe0, 0x02);
-                    const uint8_t psrFull[2] = {0xcf, 0x8d};
-                    sendIndexData(0x00, psrFull, 2);
+                    sendIndexData(0x00, _psrFull, sizeof(_psrFull));
 
                     // Send Black (0x10) and Red (0x13) planes
-                    sendIndexData(0x10, _blackBuf, EPD_BUF_SIZE);
-                    sendIndexData(0x13, _redBuf, EPD_BUF_SIZE);
+                    sendIndexData(0x10, _blackBuf, _bufSize);
+                    sendIndexData(0x13, _redBuf, _bufSize);
 
-                    memcpy(_prevBlackBuf, _blackBuf, EPD_BUF_SIZE);
-                    memcpy(_prevAaBuf10,  _aaBuf10,  EPD_BUF_SIZE);
-                    memcpy(_prevAaBuf13,  _aaBuf13,  EPD_BUF_SIZE);
+                    memcpy(_prevBlackBuf, _blackBuf, _bufSize);
+                    memcpy(_prevAaBuf10,  _aaBuf10,  _bufSize);
+                    memcpy(_prevAaBuf13,  _aaBuf13,  _bufSize);
                     _hasPrevFrame = true;
                 } else {
-                    // Fast differential B/W + Red-keeper refresh (~650 ms):
+                    // Fast differential B/W refresh (~650 ms):
                     // Load factory OTP voltages via 0xE5/0xE0, enable Register LUT + 4-state mode
-                    // (PSR = {0xFF, 0x8D}), and load 80-byte LUTs into 0x20..0x24.
+                    // and load 80-byte LUTs into 0x20..0x24.
                     sendCommandData8(0xe5, (uint8_t)_ambientTempC);
                     sendCommandData8(0xe0, 0x02);
-                    const uint8_t psrFast[2] = {0xff, 0x8d};
-                    sendIndexData(0x00, psrFast, sizeof(psrFast));
+                    sendIndexData(0x00, _psrFast, sizeof(_psrFast));
 
                     loadFastDifferentialLut();
 
@@ -532,7 +630,7 @@ void EpdE2266JS0C1::loop() {
                     digitalWrite(EPD_DC_PIN, HIGH);
                     digitalWrite(EPD_CS_PIN, LOW);
                     SPI.beginTransaction(_spiSettings);
-                    for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) {
+                    for (uint32_t i = 0; i < _bufSize; i++) {
                         uint8_t prevAa  = _prevAaBuf10[i] | _prevAaBuf13[i];
                         uint8_t changed = (_prevBlackBuf[i] ^ _blackBuf[i]) |
                                           (_prevAaBuf10[i]  ^ _aaBuf10[i])  |
@@ -554,7 +652,7 @@ void EpdE2266JS0C1::loop() {
                     digitalWrite(EPD_DC_PIN, HIGH);
                     digitalWrite(EPD_CS_PIN, LOW);
                     SPI.beginTransaction(_spiSettings);
-                    for (uint32_t i = 0; i < EPD_BUF_SIZE; i++) {
+                    for (uint32_t i = 0; i < _bufSize; i++) {
                         uint8_t b13 = _blackBuf[i] & ~_redBuf[i];
                         SPI.transfer(b13);
                     }
@@ -564,9 +662,9 @@ void EpdE2266JS0C1::loop() {
                     sendCommandData8(0x50, 0x07);
 
                     // Save current Black and AA buffers as baseline for the next differential fast update
-                    memcpy(_prevBlackBuf, _blackBuf, EPD_BUF_SIZE);
-                    memcpy(_prevAaBuf10,  _aaBuf10,  EPD_BUF_SIZE);
-                    memcpy(_prevAaBuf13,  _aaBuf13,  EPD_BUF_SIZE);
+                    memcpy(_prevBlackBuf, _blackBuf, _bufSize);
+                    memcpy(_prevAaBuf10,  _aaBuf10,  _bufSize);
+                    memcpy(_prevAaBuf13,  _aaBuf13,  _bufSize);
                     _hasPrevFrame = true;
                 }
 

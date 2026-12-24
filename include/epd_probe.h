@@ -4,7 +4,8 @@
 
 enum EpdDisplayId : uint8_t {
     EPD_DISPLAY_UNKNOWN    = 0,
-    EPD_DISPLAY_E2266JS0C1 = 1
+    EPD_DISPLAY_E2266JS0C1 = 1,
+    EPD_DISPLAY_E2290JS0F1 = 2
 };
 
 struct EpdProbeResult {

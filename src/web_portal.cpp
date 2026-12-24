@@ -328,7 +328,8 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
             <label>Display Type</label>
             <select id="display_type">
               <option value="auto" id="display_type_auto_opt">Auto-Detect</option>
-              <option value="e2266js0c1">VUSION 2.6&quot; BWR (E2266JS0C1)</option>
+              <option value="e2266js0c1">VUSION 2.6&quot; BWR (E2266JS0C1, 296&times;152)</option>
+              <option value="e2290js0f1">VUSION 2.9&quot; BWR (E2290JS0F1, 384&times;168)</option>
             </select>
           </div>
           <div class="row">

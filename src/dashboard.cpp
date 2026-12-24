@@ -160,7 +160,7 @@ static int drawRobotoBlack(EpdE2266JS0C1& epd, const EpdFont2bpp& font, int x, i
                 uint8_t level = (b >> shift) & 0x03;
                 bitIdx++;
 
-                if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) continue;
+                if (px < 0 || px >= epd.width() || py < 0 || py >= epd.height()) continue;
 
                 if (level == 3) {
                     black.drawPixel(px, py, 1);
@@ -200,7 +200,7 @@ static int drawRobotoWhiteOnRed(EpdE2266JS0C1& epd, const EpdFont2bpp& font, int
                 uint8_t level = (b >> shift) & 0x03;
                 bitIdx++;
 
-                if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) continue;
+                if (px < 0 || px >= epd.width() || py < 0 || py >= epd.height()) continue;
 
                 if (level >= 2) {
                     // Levels 2 & 3 (>=50% coverage) form the crisp 2px Solid White glyph stroke
@@ -221,7 +221,7 @@ static int drawRobotoWhiteOnRed(EpdE2266JS0C1& epd, const EpdFont2bpp& font, int
 // When isRed == false: Solid Black core + Dark Gray (TONE_GRAY_DARK) + Light Gray (TONE_GRAY_LIGHT)
 // When isRed == true:  Dark Red (TONE_RED_DARK) center spine + Solid Red body + Light Red (TONE_RED_LIGHT) outer edge
 static void applyAaStrokeSample(EpdE2266JS0C1& epd, int px, int py, float dist, float coreHalfW, bool isRed) {
-    if (px < 0 || px >= EPD_WIDTH || py < 0 || py >= EPD_HEIGHT) return;
+    if (px < 0 || px >= epd.width() || py < 0 || py >= epd.height()) return;
 
     if (!isRed) {
         GFXcanvas1& black = epd.blackCanvas();
@@ -509,9 +509,13 @@ static void drawHeaderRetroSlashes(EpdE2266JS0C1& epd) {
     };
     static const float kSubOffsets[4] = { -0.375f, -0.125f, 0.125f, 0.375f };
 
+    const int w = epd.width();
+    const float edgeBase = (float)(w - 78) - 0.5f; // 217.5 on 296px, 305.5 on 384px
+    const int maxPx = w - 58;                      // 238 on 296px, 326 on 384px
+
     for (int py = 0; py < 30; py++) {
-        float edge = 217.5f + (14.5f - (float)py) * 0.24f;
-        for (int px = 0; px < 238; px++) {
+        float edge = edgeBase + (14.5f - (float)py) * 0.24f;
+        for (int px = 0; px < maxPx; px++) {
             float rel = (float)px - edge;
             if (rel <= -0.5f) {
                 red.drawPixel(px, py, 1);
@@ -575,6 +579,16 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     GFXcanvas1& black = _epd.blackCanvas();
     const bool en     = isEnglish(data.locale);
 
+    const int w        = _epd.width();
+    const int h        = _epd.height();
+    const int footerY  = h - 30;               // 122 on 152px, 138 on 168px (keeps 30px footer)
+    const int midYOff  = (h - 152) / 2;        // 0 on 152px, +8 on 168px
+    const bool wide    = (w >= 360);
+    const int divX     = wide ? 178 : 138;
+    const int padL     = wide ? 18 : 10;
+    const int tempValX = wide ? 16 : 8;
+    const int humX     = divX + padL;
+
     // ------------------------------------------------------------------------
     // 1. Top Window Titlebar (y = 0..29, 30px tall)
     //    Left:   White localized date on Red background + Enlightenment '///' transition
@@ -586,28 +600,29 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     int currentHour = -1, currentMinute = -1;
     getLocalizedDateTime(data.locale, dateStr, timeStr, currentHour, currentMinute);
 
-    int dateAdv = measureRobotoAdvance(kRobotoMedium16, dateStr.c_str());
-    int dateX   = (dateAdv <= 207) ? 6 : max(3, 213 - dateAdv);
+    int dateAdv  = measureRobotoAdvance(kRobotoMedium16, dateStr.c_str());
+    int dateMaxW = w - 89; // 207 on 296px, 295 on 384px
+    int dateX    = (dateAdv <= dateMaxW) ? 6 : max(3, (dateMaxW + 6) - dateAdv);
     drawRobotoWhiteOnRed(_epd, kRobotoMedium16, dateX, 21, dateStr.c_str());
 
     // Draw larger HH:MM in 22px Roboto Bold right-aligned on the White right side of the header
     int timeMinX = 0, timeW = 0;
     measureRobotoBounds(kRobotoBold22, timeStr.c_str(), timeMinX, timeW);
-    int timeX = (EPD_WIDTH - 4 - timeW) - timeMinX;
+    int timeX = (w - 4 - timeW) - timeMinX;
     drawRobotoBlack(_epd, kRobotoBold22, timeX, 23, timeStr.c_str());
 
     // ------------------------------------------------------------------------
-    // 2. Window Frame (y = 30..151) & Main Sensor Area (y = 30..121)
+    // 2. Window Frame (y = 30..h-1) & Main Sensor Area (y = 30..footerY-1)
     // ------------------------------------------------------------------------
     // Desktop-window-style Black border starting right below the top bar
-    black.drawRect(0, 30, EPD_WIDTH, EPD_HEIGHT - 30, 1);
+    black.drawRect(0, 30, w, h - 30, 1);
 
     // Single vertical divider between Temperature and Humidity (no divider before Smiley)
-    black.drawFastVLine(138, 36, 80, 1);
+    black.drawFastVLine(divX, 36, (footerY - 30) - 12, 1);
 
     // Section labels in 2-bit Roboto Bold 11px (localized DE / EN)
-    drawRobotoBlack(_epd, kRobotoBold10, 10, 46, en ? "TEMPERATURE" : "TEMPERATUR");
-    drawRobotoBlack(_epd, kRobotoBold10, 148, 46, en ? "HUMIDITY" : "LUFTFEUCHTE");
+    drawRobotoBlack(_epd, kRobotoBold10, padL, 46, en ? "TEMPERATURE" : "TEMPERATUR");
+    drawRobotoBlack(_epd, kRobotoBold10, humX, 46, en ? "HUMIDITY" : "LUFTFEUCHTE");
 
     // Large Temperature value in 2-bit Roboto Bold 40px
     char tempBuf[16];
@@ -616,43 +631,45 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     } else {
         snprintf(tempBuf, sizeof(tempBuf), "--.-");
     }
-    int tempEndX = drawRobotoBlack(_epd, kRobotoBold36, 8, 98, tempBuf);
+    int tempEndX = drawRobotoBlack(_epd, kRobotoBold36, tempValX, 98 + midYOff, tempBuf);
 
     // Anti-aliased Degree symbol (°) + C
     int degX = tempEndX + 6;
-    int degY = 73;
+    int degY = 73 + midYOff;
     for (int dy = -5; dy <= 5; dy++) {
         for (int dx = -5; dx <= 5; dx++) {
             float d = sqrtf((float)(dx * dx + dy * dy));
             applyAaStrokeSample(_epd, degX + dx, degY + dy, fabsf(d - 2.6f), 0.62f, false);
         }
     }
-    drawRobotoBlack(_epd, kRobotoBold16, degX + 6, 85, "C");
+    drawRobotoBlack(_epd, kRobotoBold16, degX + 6, 85 + midYOff, "C");
 
     // Large Humidity value in 2-bit Roboto Bold 40px + optional Comfort Smiley
     int dispMood = -1;
     if (data.humidValid && !isnan(data.humidityPct)) {
         char humBuf[16];
         snprintf(humBuf, sizeof(humBuf), "%.0f", data.humidityPct);
-        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, 148, 98, humBuf);
-        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85, "%");
+        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, humX, 98 + midYOff, humBuf);
+        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85 + midYOff, "%");
 
-        // Comfort Smiley in right zone (centered at x=260, y=76)
+        // Comfort Smiley in right zone (x=260 on 296px, x=344 on 384px)
         SmileyMood mood = evaluateComfortMood(data.humidityPct, true, _lastDispMood);
-        drawSmiley(_epd, 260, 76, 21, mood);
+        int smileyX = wide ? (w - 40) : 260;
+        int smileyR = (h >= 168) ? 23 : 21;
+        drawSmiley(_epd, smileyX, 76 + midYOff, smileyR, mood);
         dispMood = (int)mood;
     } else if (data.tempValid) {
         // Fallback temperature-only sensor (e.g. built-in EPD COG sensor): show N/A and omit smiley
-        drawRobotoBlack(_epd, kRobotoBold36, 148, 98, "N/A");
+        drawRobotoBlack(_epd, kRobotoBold36, humX, 98 + midYOff, "N/A");
     } else {
-        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, 148, 98, "--");
-        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85, "%");
+        int humEndX = drawRobotoBlack(_epd, kRobotoBold36, humX, 98 + midYOff, "--");
+        drawRobotoBlack(_epd, kRobotoBold16, humEndX + 4, 85 + midYOff, "%");
     }
 
     // ------------------------------------------------------------------------
-    // 3. Bottom Status / Home Assistant Bar (y = 122..151)
+    // 3. Bottom Status / Home Assistant Bar (y = footerY..h-1, 30px tall)
     // ------------------------------------------------------------------------
-    black.drawFastHLine(0, 122, EPD_WIDTH, 1);
+    black.drawFastHLine(0, footerY, w, 1);
 
     if (data.wifiConnected && data.ipAddress[0] != '\0') {
         snprintf(_lastIpAddress, sizeof(_lastIpAddress), "%s", data.ipAddress);
@@ -669,43 +686,46 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     bool drawnUpdateRed = false;
     int  leftEndX       = 0;
 
+    const int statusBaseY = footerY + 21; // 143 on 152px, 159 on 168px
+    const int haIconY     = footerY + 6;  // 128 on 152px, 144 on 168px
+
     if (_customStatusText.length() > 0) {
-        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, _customStatusText.c_str());
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, statusBaseY, _customStatusText.c_str());
     } else if (effWifiRed && data.apActive) {
-        drawWifiIcon(_epd, 17, 143, true);
+        drawWifiIcon(_epd, 17, statusBaseY, true);
         drawnWifiRed = true;
         String apMsg = String(data.apSsid ? data.apSsid : "Setup AP") + " | 192.168.4.1";
-        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, apMsg.c_str());
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 30, statusBaseY, apMsg.c_str());
     } else if (!data.tempValid && !data.humidValid) {
         const char* msg = en ? "Sensor: no signal" : "Sensor: kein Signal";
-        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, 143, msg);
+        leftEndX = drawRobotoBlack(_epd, kRobotoMedium16, 8, statusBaseY, msg);
     } else if (!effWifiRed) {
-        drawWifiIcon(_epd, 17, 143, false);
+        drawWifiIcon(_epd, 17, statusBaseY, false);
         const char* ipStr = (data.ipAddress[0] != '\0') ? data.ipAddress : _lastIpAddress;
-        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, ipStr);
+        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, statusBaseY, ipStr);
         if (data.mqttConfigured) {
-            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
-            drawHomeAssistantIcon(_epd, curX, 128, effMqttRed);
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, statusBaseY, " | ");
+            drawHomeAssistantIcon(_epd, curX, haIconY, effMqttRed);
             drawnMqttRed = effMqttRed;
-            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, effMqttRed ? "off" : "OK");
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, statusBaseY, effMqttRed ? "off" : "OK");
         }
         leftEndX = curX;
     } else {
-        drawWifiIcon(_epd, 17, 143, true);
+        drawWifiIcon(_epd, 17, statusBaseY, true);
         drawnWifiRed = true;
-        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, 143, en ? "offline" : "getrennt");
+        int curX = drawRobotoBlack(_epd, kRobotoMedium16, 30, statusBaseY, en ? "offline" : "getrennt");
         if (data.mqttConfigured) {
-            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, 143, " | ");
-            drawHomeAssistantIcon(_epd, curX, 128, true);
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX, statusBaseY, " | ");
+            drawHomeAssistantIcon(_epd, curX, haIconY, true);
             drawnMqttRed = true;
-            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, 143, "off");
+            curX = drawRobotoBlack(_epd, kRobotoMedium16, curX + 21, statusBaseY, "off");
         }
         leftEndX = curX;
     }
 
     // Right-aligned firmware version (tiny Roboto Bold 10) + red circular-arrows icon when an update is available
     String curVerStr = String("v") + FW_VERSION;
-    const int rightEdge = EPD_WIDTH - 6;
+    const int rightEdge = w - 6;
     if (data.updateAvailable && data.latestVersion[0] != '\0') {
         String newVerStr = String("v") + data.latestVersion;
         int minOld = 0, wOld = 0, minNew = 0, wNew = 0;
@@ -714,17 +734,17 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
         int maxW  = max(wOld, wNew);
         int iconX = rightEdge - maxW - 19;
         if (iconX >= leftEndX + 6) {
-            drawUpdateIcon(_epd, iconX, 129, true);
+            drawUpdateIcon(_epd, iconX, footerY + 7, true);
             drawnUpdateRed = true;
-            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wOld) - minOld, 135, curVerStr.c_str());
-            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wNew) - minNew, 147, newVerStr.c_str());
+            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wOld) - minOld, footerY + 13, curVerStr.c_str());
+            drawRobotoBlack(_epd, kRobotoBold10, (rightEdge - wNew) - minNew, footerY + 25, newVerStr.c_str());
         }
     } else {
         int minV = 0, wV = 0;
         measureRobotoBounds(kRobotoBold10, curVerStr.c_str(), minV, wV);
         int verX = (rightEdge - wV) - minV;
         if (verX >= leftEndX + 8) {
-            drawRobotoBlack(_epd, kRobotoBold10, verX, 141, curVerStr.c_str());
+            drawRobotoBlack(_epd, kRobotoBold10, verX, footerY + 19, curVerStr.c_str());
         }
     }
 

@@ -19,6 +19,7 @@ public:
     void reconnect();
 
     bool isConnected();
+    void setDeviceModel(const String& model);
     void publishState(float temperatureC, bool tempValid, float humidityPct, bool humidValid);
     void publishButtonEvent(uint8_t buttonIndex, const char* eventType);
     void publishUpdateState(const char* installedVersion,
@@ -33,6 +34,7 @@ private:
     PubSubClient _mqtt;
 
     String _deviceId;
+    String _deviceModel;
     String _baseTopic;
     String _stateTopic;
     String _availTopic;

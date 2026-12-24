@@ -7,6 +7,7 @@ HaMqtt* HaMqtt::_instance = nullptr;
 
 HaMqtt::HaMqtt()
     : _mqtt(_wifiClient),
+      _deviceModel("BWR E-Paper"),
       _lastConnectAttemptMs(0),
       _onRefresh(nullptr),
       _onMessage(nullptr),
@@ -55,6 +56,18 @@ bool HaMqtt::isConnected() {
     return WiFi.status() == WL_CONNECTED && _mqtt.connected();
 }
 
+void HaMqtt::setDeviceModel(const String& model) {
+    if (model.length() == 0 || model == _deviceModel) {
+        return;
+    }
+    _deviceModel = model;
+    if (isConnected()) {
+        Serial.printf("[MQTT] Device model updated to '%s', refreshing Home Assistant discovery...\r\n",
+                      _deviceModel.c_str());
+        publishDiscovery();
+    }
+}
+
 void HaMqtt::loop() {
     if (WiFi.status() != WL_CONNECTED) return;
     if (strlen(gAppConfig.mqttHost) == 0) return;
@@ -95,12 +108,12 @@ void HaMqtt::tryConnect() {
     }
 }
 
-static void addDeviceBlock(JsonDocument& doc, const String& deviceId) {
+static void addDeviceBlock(JsonDocument& doc, const String& deviceId, const String& deviceModel) {
     JsonObject dev = doc["device"].to<JsonObject>();
     JsonArray ids  = dev["identifiers"].to<JsonArray>();
     ids.add(deviceId);
     dev["name"]              = gAppConfig.deviceName;
-    dev["model"]             = "2.66\" BWR E-Paper (E2266JS0C1)";
+    dev["model"]             = deviceModel;
     dev["manufacturer"]      = "DIY (ESP32 / Pervasive Displays)";
     dev["sw_version"]        = FW_VERSION;
     if (WiFi.status() == WL_CONNECTED) {
@@ -122,7 +135,7 @@ void HaMqtt::publishDiscovery() {
         doc["state_class"]           = "measurement";
         doc["unit_of_measurement"]   = "°C";
         doc["value_template"]        = "{{ value_json.temperature }}";
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/sensor/" + _deviceId + "/temperature/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
@@ -140,7 +153,7 @@ void HaMqtt::publishDiscovery() {
         doc["state_class"]           = "measurement";
         doc["unit_of_measurement"]   = "%";
         doc["value_template"]        = "{{ value_json.humidity }}";
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/sensor/" + _deviceId + "/humidity/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
@@ -159,7 +172,7 @@ void HaMqtt::publishDiscovery() {
         doc["unit_of_measurement"]   = "dBm";
         doc["entity_category"]       = "diagnostic";
         doc["value_template"]        = "{{ value_json.rssi }}";
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/sensor/" + _deviceId + "/rssi/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
@@ -174,7 +187,7 @@ void HaMqtt::publishDiscovery() {
         doc["command_topic"]         = _cmdRefreshTopic;
         doc["availability_topic"]    = _availTopic;
         doc["icon"]                  = "mdi:refresh";
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/button/" + _deviceId + "/refresh/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
@@ -191,7 +204,7 @@ void HaMqtt::publishDiscovery() {
         doc["availability_topic"]    = _availTopic;
         doc["icon"]                  = "mdi:message-text-outline";
         doc["max"]                   = 42;
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/text/" + _deviceId + "/text/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);
@@ -222,7 +235,7 @@ void HaMqtt::publishDiscovery() {
                 JsonArray types = doc["event_types"].to<JsonArray>();
                 types.add("short_press");
                 types.add("long_press");
-                addDeviceBlock(doc, _deviceId);
+                addDeviceBlock(doc, _deviceId, _deviceModel);
                 serializeJson(doc, payload);
                 _mqtt.publish(evTopic.c_str(), payload.c_str(), true);
             }
@@ -240,7 +253,7 @@ void HaMqtt::publishDiscovery() {
                 doc["topic"]           = btnTopic;
                 doc["value_template"]  = "{{ value_json.event_type }}";
                 doc["payload"]         = triggerPayloads[t];
-                addDeviceBlock(doc, _deviceId);
+                addDeviceBlock(doc, _deviceId, _deviceModel);
                 serializeJson(doc, payload);
                 _mqtt.publish(triggerTopics[t]->c_str(), payload.c_str(), true);
             }
@@ -264,7 +277,7 @@ void HaMqtt::publishDiscovery() {
         doc["command_topic"]      = _updateCmdTopic;
         doc["payload_install"]    = "install";
         doc["availability_topic"] = _availTopic;
-        addDeviceBlock(doc, _deviceId);
+        addDeviceBlock(doc, _deviceId, _deviceModel);
         serializeJson(doc, payload);
         String topic = "homeassistant/update/" + _deviceId + "/firmware/config";
         _mqtt.publish(topic.c_str(), payload.c_str(), true);

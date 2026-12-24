@@ -515,8 +515,8 @@ def main():
     parser.add_argument("--locale", choices=["de", "en"], help="Display language ('de' or 'en')")
     parser.add_argument(
         "--display-type",
-        choices=["auto", "e2266js0c1"],
-        help="Display panel type ('auto' or 'e2266js0c1')",
+        choices=["auto", "e2266js0c1", "e2290js0f1"],
+        help="Display panel type ('auto', 'e2266js0c1', or 'e2290js0f1')",
     )
     parser.add_argument(
         "--flip-display",
