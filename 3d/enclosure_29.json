@@ -1,0 +1,20 @@
+{
+    "parameterSets": {
+        "front": {
+            "part": "1"
+        },
+        "back": {
+            "part": "2"
+        },
+        "retainer": {
+            "part": "3"
+        },
+        "test-snap": {
+            "part": "4"
+        },
+        "print": {
+            "part": "5"
+        }
+    },
+    "fileFormatVersion": "1"
+}

@@ -1,6 +1,7 @@
 COMMON = enclosure_common.scad
 ENCLOSURE_26 = enclosure_26_front.stl enclosure_26_back.stl enclosure_26_retainer.stl enclosure_26_baffle.stl enclosure_26_test-snap.stl enclosure_26_print.stl
-ALL_TARGETS = $(ENCLOSURE_26)
+ENCLOSURE_29 = enclosure_29_front.stl enclosure_29_back.stl enclosure_29_retainer.stl enclosure_29_test-snap.stl enclosure_29_print.stl
+ALL_TARGETS = $(ENCLOSURE_26) $(ENCLOSURE_29)
 
 all: $(ALL_TARGETS)
 
