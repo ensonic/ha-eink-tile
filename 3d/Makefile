@@ -1,13 +1,14 @@
-ENCLOSURE = enclosure_front.stl enclosure_back.stl enclosure_retainer.stl enclosure_baffle.stl enclosure_test-snap.stl enclosure_print.stl
-ALL_TARGETS = $(ENCLOSURE)
+COMMON = enclosure_common.scad
+ENCLOSURE_26 = enclosure_26_front.stl enclosure_26_back.stl enclosure_26_retainer.stl enclosure_26_baffle.stl enclosure_26_test-snap.stl enclosure_26_print.stl
+ALL_TARGETS = $(ENCLOSURE_26)
 
 all: $(ALL_TARGETS)
 
 # Template rule macro
-# $(1) = component name (e.g., enclosure)
+# $(1) = component name (e.g., enclosure_26, enclosure_29)
 # $(2) = preset name    (e.g., front, back, retainer)
 define RENDER_template =
-$(1)_$(2).stl: $(1).scad $(1).json
+$(1)_$(2).stl: $(1).scad $(1).json $(COMMON)
 	openscad -o $$@ -p $(1).json -P $(2) $(1).scad
 endef
 
