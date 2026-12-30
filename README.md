@@ -19,7 +19,16 @@ ESP32 room climate display & Home Assistant sensor tile driving salvaged **3-col
 - 🔐 **Zero Hardcoded Secrets & Web OTA:** All Wi-Fi, MQTT, locale, hostname, and sensor calibration settings live in ESP32 NVS (`0x9000`) and survive firmware updates via Web UI OTA (`v1.2.0+`), PlatformIO, or `esptool.py`.
 - ❄️ **Low-Heat Power Profile (`v1.4.0+`):** Runs the ESP32 at `80 MHz` with Wi-Fi `MAX_MODEM` sleep, `15 dBm` TX power, and throttled idle polling to reduce enclosure self-heating (~1.1 °C lower at the onboard sensor), automatically boosting to `240 MHz` + `WIFI_PS_NONE` during OTA checks and firmware flashing.
 - 🖥️ **Multi-Panel Auto-Detection (`v1.5.0+`):** Safe half-duplex SPI display probe automatically identifies **`E2266JS0C1`** (2.66" BWR, `296×152`, 80-byte `0C` LUTs) and **`E2290JS0F1`** (2.90" HR BWR, `384×168`, 56-byte `0F` LUTs), adapts the responsive dashboard geometry, and reports the detected `<Panel> + <Sensor>` combination dynamically in Home Assistant.
+- 📈 **60-Minute Anti-Aliased Sparklines (`v1.6.0+`):** Compact rolling 1-hour trend graphs rendered in 4-level Grayscale AA beside each metric label (auto-scaled with minimum vertical spans of `2.0 °C` / `10 % RH` so steady rooms stay flat) that update silently during fast B/W refreshes.
 - 📖 **Technical Driver Documentation:** See [`docs/display-driver.md`](docs/display-driver.md) for the `E2266JS0C1` register map, 80-byte waveform LUT format, `VCOM_DC` kickback cancellation, 2-pass anti-aliasing, and half-duplex COG temperature readback.
+
+## Display Layouts
+
+The previews below are rendered directly from the real firmware [`src/dashboard.cpp`](src/dashboard.cpp) renderer via [`scripts/render_previews.py`](scripts/render_previews.py):
+
+| 2.66" BWR (`E2266JS0C1`, `296×152`, `de`, comfort OK) | 2.90" HR BWR (`E2290JS0F1`, `384×168`, `en`, dry-air alert + OTA badge) |
+| :---: | :---: |
+| ![2.66 inch display layout preview](docs/preview_26.png) | ![2.90 inch display layout preview](docs/preview_29.png) |
 
 ## Hardware
 

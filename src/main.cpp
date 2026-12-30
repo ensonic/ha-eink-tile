@@ -252,6 +252,8 @@ void setup() {
         delay(2000);
     }
     sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct, wantDht, allowDht);
+    dashboard.recordSample(sensors.temperatureC(), sensors.tempValid(),
+                           sensors.humidityPct(), sensors.humidValid());
     syncLiveTelemetry();
     gLastSensorReadMs = millis();
 
@@ -304,6 +306,8 @@ void loop() {
         gLastSensorReadMs = now;
         sensors.read(gAppConfig.sensorType, gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct,
                      false, !isButtonUsingGpio(DHT_PIN));
+        dashboard.recordSample(sensors.temperatureC(), sensors.tempValid(),
+                               sensors.humidityPct(), sensors.humidValid());
         syncLiveTelemetry();
         gForceDashboardPoll = true;
     }

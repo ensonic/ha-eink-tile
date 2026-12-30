@@ -541,6 +541,158 @@ static void drawHeaderRetroSlashes(EpdE2266JS0C1& epd) {
     }
 }
 
+// Draw an anti-aliased 60-minute sparkline inside [x0 .. x0+boxW-1, y0 .. y0+boxH-1].
+// Right-aligned ("now" at right edge, growing leftward over the first 60 minutes):
+// - Subtle dotted Light-Gray baseline along bottom edge (y = y0 + boxH - 1)
+// - Distance-field anti-aliased Black/Gray polyline connecting consecutive valid samples
+// - Enforces minSpanTenths (e.g. 20 = 2.0 C, 100 = 10% RH) so steady readings stay calm & flat
+// - Small anti-aliased dot at the rightmost (current) sample
+static void drawAaSegment(EpdE2266JS0C1& epd,
+                          float x0, float y0,
+                          float x1, float y1,
+                          float coreHalfW) {
+    int minX = (int)floorf(fminf(x0, x1) - coreHalfW - 1.5f);
+    int maxX = (int)ceilf(fmaxf(x0, x1) + coreHalfW + 1.5f);
+    int minY = (int)floorf(fminf(y0, y1) - coreHalfW - 1.5f);
+    int maxY = (int)ceilf(fmaxf(y0, y1) + coreHalfW + 1.5f);
+
+    float dx   = x1 - x0;
+    float dy   = y1 - y0;
+    float len2 = dx * dx + dy * dy;
+
+    for (int py = minY; py <= maxY; py++) {
+        for (int px = minX; px <= maxX; px++) {
+            float t = 0.0f;
+            if (len2 > 1e-5f) {
+                t = (((float)px - x0) * dx + ((float)py - y0) * dy) / len2;
+                if (t < 0.0f) t = 0.0f;
+                else if (t > 1.0f) t = 1.0f;
+            }
+            float cx = x0 + t * dx;
+            float cy = y0 + t * dy;
+            float ex = (float)px - cx;
+            float ey = (float)py - cy;
+            applyAaStrokeSample(epd, px, py, sqrtf(ex * ex + ey * ey), coreHalfW, false);
+        }
+    }
+}
+
+static void drawSparkline(EpdE2266JS0C1& epd,
+                          const SparklineHistory& hist,
+                          int x0, int y0, int boxW, int boxH,
+                          int16_t minSpanTenths) {
+    if (hist.count == 0 || boxW < 8 || boxH < 6) return;
+
+    int16_t minV       = INT16_MAX;
+    int16_t maxV       = INT16_MIN;
+    uint8_t validCount = 0;
+    for (uint8_t i = 0; i < hist.count; i++) {
+        int16_t v = hist.at(i);
+        if (v == kSparklineInvalid) continue;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        validCount++;
+    }
+    if (validCount == 0) return;
+
+    // Subtle dotted light-gray baseline framing the full 60-minute window
+    const int baseY = y0 + boxH - 1;
+    for (int px = x0; px < x0 + boxW; px += 3) {
+        if (!epd.blackCanvas().getPixel(px, baseY)) {
+            epd.setPixelTone(px, baseY, TONE_GRAY_LIGHT);
+        }
+    }
+
+    // Center narrow variation inside minSpanTenths so sensor jitter stays flat
+    float lo = (float)minV;
+    float hi = (float)maxV;
+    if ((hi - lo) < (float)minSpanTenths) {
+        float mid = 0.5f * (lo + hi);
+        lo = mid - 0.5f * (float)minSpanTenths;
+        hi = mid + 0.5f * (float)minSpanTenths;
+    }
+    const float invSpan = 1.0f / (hi - lo);
+
+    const float plotTop = (float)(y0 + 1);
+    const float plotBot = (float)(y0 + boxH - 3);
+    const float plotH   = plotBot - plotTop;
+    const float xRight  = (float)(x0 + boxW - 2);
+    const float stepX   = (float)(boxW - 3) / (float)(kSparklineCapacity - 1);
+
+    bool  hasPrev = false;
+    float prevX = 0.0f, prevY = 0.0f;
+    bool  hasLast = false;
+    float lastX = 0.0f, lastY = 0.0f;
+
+    for (uint8_t i = 0; i < hist.count; i++) {
+        int16_t v = hist.at(i);
+        if (v == kSparklineInvalid) {
+            hasPrev = false;
+            continue;
+        }
+        float age  = (float)((hist.count - 1) - i);
+        float sx   = xRight - age * stepX;
+        float norm = ((float)v - lo) * invSpan;
+        if (norm < 0.0f) norm = 0.0f;
+        else if (norm > 1.0f) norm = 1.0f;
+        float sy   = plotBot - norm * plotH;
+
+        if (hasPrev) {
+            drawAaSegment(epd, prevX, prevY, sx, sy, 0.52f);
+        }
+        prevX   = sx;
+        prevY   = sy;
+        hasPrev = true;
+        lastX   = sx;
+        lastY   = sy;
+        hasLast = true;
+    }
+
+    // Crisp anti-aliased endpoint dot at the rightmost ("now") reading
+    if (hasLast) {
+        int ix = (int)lroundf(lastX);
+        int iy = (int)lroundf(lastY);
+        for (int dy = -3; dy <= 3; dy++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                float ex = (float)(ix + dx) - lastX;
+                float ey = (float)(iy + dy) - lastY;
+                applyAaStrokeSample(epd, ix + dx, iy + dy, sqrtf(ex * ex + ey * ey), 1.15f, false);
+            }
+        }
+    }
+}
+
+void SparklineHistory::reset() {
+    head       = 0;
+    count      = 0;
+    lastPushMs = 0;
+    for (uint8_t i = 0; i < kSparklineCapacity; i++) {
+        samples[i] = kSparklineInvalid;
+    }
+}
+
+void SparklineHistory::record(float value, bool valid, uint32_t nowMs) {
+    int16_t enc = (valid && !isnan(value)) ? (int16_t)lroundf(value * 10.0f) : kSparklineInvalid;
+    // Coalesce rapid extra reads (< 50s since last minute slot) by updating the newest slot in-place
+    if (count > 0 && lastPushMs != 0 && (nowMs - lastPushMs) < 50000UL) {
+        uint8_t latestIdx = (head + kSparklineCapacity - 1) % kSparklineCapacity;
+        samples[latestIdx] = enc;
+        return;
+    }
+    samples[head] = enc;
+    head = (head + 1) % kSparklineCapacity;
+    if (count < kSparklineCapacity) {
+        count++;
+    }
+    lastPushMs = (nowMs == 0) ? 1 : nowMs;
+}
+
+int16_t SparklineHistory::at(uint8_t index) const {
+    if (index >= count) return kSparklineInvalid;
+    uint8_t oldest = (count < kSparklineCapacity) ? 0 : head;
+    return samples[(oldest + index) % kSparklineCapacity];
+}
+
 Dashboard::Dashboard(EpdE2266JS0C1& epd)
     : _epd(epd),
       _forceRefresh(true),
@@ -560,6 +712,14 @@ Dashboard::Dashboard(EpdE2266JS0C1& epd)
       _lastDispDate(""),
       _customStatusText("") {
     _lastIpAddress[0] = '\0';
+    _tempHistory.reset();
+    _humidHistory.reset();
+}
+
+void Dashboard::recordSample(float temperatureC, bool tempValid, float humidityPct, bool humidValid) {
+    uint32_t nowMs = millis();
+    _tempHistory.record(temperatureC, tempValid, nowMs);
+    _humidHistory.record(humidityPct, humidValid, nowMs);
 }
 
 void Dashboard::requestRefresh(bool fullRefresh) {
@@ -620,9 +780,19 @@ void Dashboard::renderNow(const DashboardData& data, bool preferFastUpdate) {
     // Single vertical divider between Temperature and Humidity (no divider before Smiley)
     black.drawFastVLine(divX, 36, (footerY - 30) - 12, 1);
 
-    // Section labels in 2-bit Roboto Bold 11px (localized DE / EN)
+    // Section labels in 2-bit Roboto Bold 11px (localized DE / EN) + 60-min AA sparklines
     drawRobotoBlack(_epd, kRobotoBold10, padL, 46, en ? "TEMPERATURE" : "TEMPERATUR");
     drawRobotoBlack(_epd, kRobotoBold10, humX, 46, en ? "HUMIDITY" : "LUFTFEUCHTE");
+
+    const int sparkW     = wide ? 64 : 36;
+    const int sparkH     = wide ? 14 : 13;
+    const int sparkY     = 35;
+    const int tempSparkX = divX - (wide ? 8 : 5) - sparkW;
+    const int humSparkX  = w - (wide ? 10 : 8) - sparkW;
+    drawSparkline(_epd, _tempHistory,  tempSparkX, sparkY, sparkW, sparkH, 20);  // min span 2.0 C
+    if (data.humidValid) {
+        drawSparkline(_epd, _humidHistory, humSparkX, sparkY, sparkW, sparkH, 100); // min span 10.0 %
+    }
 
     // Large Temperature value in 2-bit Roboto Bold 40px
     char tempBuf[16];

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef EPD_E2266JS0C1_H
+#define EPD_E2266JS0C1_H
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -137,3 +139,5 @@ private:
     void sendCommandData8(uint8_t cmd, uint8_t data);
     void sendIndexData(uint8_t index, const uint8_t* data, uint32_t size);
 };
+
+#endif // EPD_E2266JS0C1_H
