@@ -42,19 +42,19 @@ corner_r = 3.0; // [0:0.5:8]
 // Clearance for mating parts / rails
 clearance = 0.3; // [0.1:0.05:0.6]
 
-/* [ E-Paper Display (E2290JS0F1 / E2290KS0F1, 2.90" 384x168) ] */
-// Glass panel outline width & height (datasheet: 79.484 x 35.568 x 0.85 mm — verify with caliper!)
-epd_w = 79.6;
-epd_h = 35.7;
+/* [ E-Paper Display (E2290JS0F1, 2.90" 384x168) ] */
+// Glass panel outline width & height (caliper-verified main body: 79.8 x 37.2 x 0.85 mm; larger than tentative KS0F1 spec)
+epd_w = 79.8;
+epd_h = 37.2;
 epd_t = 0.85;
 // Active display window size (datasheet: 67.584 x 29.568 mm)
 epd_vis_w = 67.6;
 epd_vis_h = 29.6;
-// Non-display glass borders (left = FPC exit side; right = 3.7 mm, bottom/top = 3.0 mm per datasheet)
-epd_border_left   = 8.3;
-epd_border_right  = 3.7;
-epd_border_bottom = 3.0;
-epd_border_top    = 3.0;
+// Non-display glass borders (left = FPC exit side; top/bottom symmetric at 3.8 mm for 37.2 mm height)
+epd_border_left   = 8.4;
+epd_border_right  = 3.8;
+epd_border_bottom = 3.8;
+epd_border_top    = 3.8;
 // Thinned front bezel thickness directly in front of the display glass (1.0 mm = 5 layers at 0.2 mm)
 epd_bezel_t = 1.0; // [0.6:0.2:1.8]
 // FPC ribbon width at glass exit (caliper-verified: 12.5 mm ribbon flaring to ~14.5 mm centered at exit)
