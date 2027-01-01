@@ -12,7 +12,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HA E-Ink Tile Setup</title>
+<title>HA E-Ink Tile</title>
 <style>
   :root {
     --paper-bg: #e4e3dd;
@@ -35,7 +35,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     margin: 0;
     padding: 20px 12px;
   }
-  .wrap { max-width: 680px; margin: 0 auto; }
+  .wrap { max-width: 720px; margin: 0 auto; }
 
   /* Enlightenment + E-Paper Top Titlebar */
   .titlebar {
@@ -55,17 +55,20 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     font-size: 1.02rem;
     letter-spacing: 0.01em;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     flex: 1 1 auto;
   }
   .tb-ver {
     margin-left: 8px;
     font-size: 0.74rem;
     font-weight: 700;
-    opacity: 0.9;
+    opacity: 0.92;
     background: rgba(255, 255, 255, 0.18);
     padding: 2px 6px;
     border-radius: 2px;
     letter-spacing: 0.03em;
+    flex-shrink: 0;
   }
   .tb-ver:empty { display: none; }
   .tb-slashes {
@@ -92,48 +95,68 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     border: 2px solid var(--black);
     box-shadow: 4px 4px 0 rgba(22, 22, 22, 0.14);
   }
-  .telemetry {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    border-bottom: 1px solid var(--black);
-    background: var(--surface);
+
+  /* Tab Bar */
+  .tabs {
+    display: flex;
+    background: var(--paper-bg);
+    border-bottom: 1.5px solid var(--black);
+    user-select: none;
   }
-  .tel-cell { padding: 12px 16px; }
-  .tel-cell + .tel-cell { border-left: 1px solid var(--gray-lt); }
-  .tel-lbl {
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+  .tab-btn {
+    flex: 1 1 0;
+    background: transparent;
     color: var(--gray-dk);
-    margin-bottom: 2px;
-  }
-  .tel-val {
-    font-size: 1.55rem;
+    border: none;
+    border-right: 1px solid var(--gray-lt);
+    border-top: 3px solid transparent;
+    border-radius: 0;
+    padding: 10px 12px;
+    font-size: 0.84rem;
     font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .tab-btn:last-child { border-right: none; }
+  .tab-btn:hover { background: var(--paper); color: var(--black); }
+  .tab-btn.active {
+    background: var(--paper);
     color: var(--black);
-    line-height: 1.15;
+    border-top-color: var(--red);
+    box-shadow: inset 0 -2px 0 var(--paper);
   }
-  .tel-sub {
-    font-size: 0.82rem;
-    color: var(--gray-dk);
-    margin-top: 2px;
+  .tab-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--red);
+    display: none;
   }
-  .badge-err { color: var(--red); font-weight: 700; }
+  .tab-dot.on { display: inline-block; }
 
   .win-body { padding: 14px; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Cards & Layout */
   .card {
     background: var(--surface);
     border: 1px solid var(--gray-lt);
-    padding: 11px 14px;
-    margin-bottom: 11px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
   }
+  .card:last-child { margin-bottom: 0; }
   .card h2 {
     font-size: 0.8rem;
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.07em;
-    margin: 0 0 9px 0;
+    margin: 0 0 10px 0;
     color: var(--black);
     border-bottom: 1.5px solid var(--black);
     padding-bottom: 4px;
@@ -147,7 +170,117 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     width: 8px;
     height: 8px;
     background: var(--red);
+    flex-shrink: 0;
   }
+  .h2-tag {
+    margin-left: auto;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--gray-dk);
+    background: var(--paper);
+    border: 1px solid var(--gray-lt);
+    padding: 1px 6px;
+    border-radius: 2px;
+    letter-spacing: 0.03em;
+  }
+
+  /* Live Tab Sensor Cards + SVG Sparklines */
+  .live-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .live-grid .card { margin-bottom: 0; display: flex; flex-direction: column; }
+  .metric-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .metric-val {
+    font-size: 2.0rem;
+    font-weight: 800;
+    color: var(--black);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+  }
+  .metric-unit {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--gray-dk);
+    margin-left: 2px;
+  }
+  .pill {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 2px;
+    background: var(--paper);
+    border: 1px solid var(--gray-lt);
+    color: var(--gray-dk);
+    white-space: nowrap;
+  }
+  .pill.err {
+    background: var(--red-lt);
+    border-color: var(--red-pink);
+    color: var(--red-dk);
+  }
+  .spark-box {
+    width: 100%;
+    height: 64px;
+    background: var(--paper);
+    border: 1px solid var(--gray-lt);
+    border-radius: 2px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .spark-box svg { width: 100%; height: 100%; display: block; }
+  .spark-empty {
+    font-size: 0.78rem;
+    color: var(--gray-md);
+    font-style: italic;
+  }
+  .metric-foot {
+    margin-top: 6px;
+    font-size: 0.76rem;
+    color: var(--gray-dk);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 16px;
+    font-size: 0.84rem;
+  }
+  .kv-item {
+    display: flex;
+    flex-direction: column;
+    border-left: 2px solid var(--gray-lt);
+    padding-left: 8px;
+  }
+  .kv-k {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--gray-md);
+  }
+  .kv-v {
+    font-weight: 600;
+    color: var(--black);
+    margin-top: 1px;
+    word-break: break-word;
+  }
+  .badge-err { color: var(--red); font-weight: 700; }
+
+  /* Form Controls */
   .row { display: flex; flex-direction: column; margin-bottom: 8px; }
   .row:last-child { margin-bottom: 0; }
   .grid2 .row { margin-bottom: 0; }
@@ -189,9 +322,9 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   button.eye-btn:hover { color: var(--red); background: var(--red-lt); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 8px; }
   .grid2:last-child { margin-bottom: 0; }
-  @media (max-width: 540px) {
-    .grid2, .telemetry { grid-template-columns: 1fr; }
-    .tel-cell + .tel-cell { border-left: none; border-top: 1px solid var(--gray-lt); }
+
+  @media (max-width: 560px) {
+    .grid2, .live-grid, .kv-grid { grid-template-columns: 1fr; }
   }
 
   .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
@@ -208,6 +341,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     font-family: inherit;
   }
   button:hover { background: #30302d; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
   button.sec {
     background: var(--paper);
     color: var(--black);
@@ -239,7 +373,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     color: var(--red-dk);
   }
 
-  #msg {
+  .status-msg {
     display: inline-block;
     margin-top: 10px;
     font-size: 0.86rem;
@@ -249,7 +383,8 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     padding: 4px 10px;
     border-left: 3px solid var(--red);
   }
-  #msg:empty { display: none; }
+  .status-msg:empty { display: none; }
+
   .ota-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .ota-row input[type="file"] { flex: 1 1 220px; padding: 5px 8px; }
   .ota-bar {
@@ -280,7 +415,7 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="titlebar">
-    <div class="tb-red">HA E-Ink Tile &mdash; Setup<span class="tb-ver" id="hdrVer"></span></div>
+    <div class="tb-red"><span id="hdrTitle">HA E-Ink Tile</span><span class="tb-ver" id="hdrVer"></span></div>
     <svg class="tb-slashes" viewBox="0 0 42 42" preserveAspectRatio="none" aria-hidden="true">
       <polygon points="0,0 10,0 0,42" fill="#c61e1e"/>
       <polygon points="14,0 24,0 14,42 4,42" fill="#c61e1e"/>
@@ -291,196 +426,272 @@ static const char kPortalHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   </div>
 
   <div class="win">
-    <div class="telemetry">
-      <div class="tel-cell">
-        <div class="tel-lbl">Temperatur / Luftfeuchte</div>
-        <div class="tel-val" id="liveSensor">--.- &deg;C &nbsp;|&nbsp; -- %</div>
-      </div>
-      <div class="tel-cell">
-        <div class="tel-lbl">Connectivity</div>
-        <div class="tel-sub" id="liveConn">Loading status...</div>
-      </div>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" id="tabBtn-live" role="tab" onclick="switchTab('live')">Live</button>
+      <button type="button" class="tab-btn" id="tabBtn-settings" role="tab" onclick="switchTab('settings')">Settings</button>
+      <button type="button" class="tab-btn" id="tabBtn-updates" role="tab" onclick="switchTab('updates')">Updates<span class="tab-dot" id="updDot"></span></button>
     </div>
 
     <div class="win-body">
-      <div class="card">
-        <h2>Device &amp; Display</h2>
-        <div class="grid2">
-          <div class="row">
-            <label>Device Name (Home Assistant)</label>
-            <input type="text" id="device_name" maxlength="47">
+      <!-- ==================== TAB 1: LIVE ==================== -->
+      <div class="tab-panel active" id="tab-live">
+        <div class="live-grid">
+          <div class="card">
+            <h2>Temperature <span class="h2-tag" id="tempWinTag">1h</span></h2>
+            <div class="metric-top">
+              <div class="metric-val" id="liveTemp">--.-<span class="metric-unit">&deg;C</span></div>
+              <span class="pill" id="liveSensorSrc">--</span>
+            </div>
+            <div class="spark-box" id="tempSpark"><span class="spark-empty">Loading history...</span></div>
+            <div class="metric-foot">
+              <span id="tempRange">Min -- &middot; Max --</span>
+              <span id="tempPts">-- pts</span>
+            </div>
           </div>
-          <div class="row">
-            <label>Network Hostname</label>
-            <input type="text" id="hostname" maxlength="31">
-          </div>
-        </div>
-        <div class="row">
-          <label>Display Language / Locale</label>
-          <!-- Localized RFC 822 / RFC 1123 style date preview ("<weekday>, DD Mon YYYY") -->
-          <select id="locale">
-            <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
-            <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
-          </select>
-        </div>
-        <div class="grid2">
-          <div class="row">
-            <label>Display Type</label>
-            <select id="display_type">
-              <option value="auto" id="display_type_auto_opt">Auto-Detect</option>
-              <option value="e2266js0c1">VUSION 2.6&quot; BWR (E2266JS0C1, 296&times;152)</option>
-              <option value="e2290js0f1">VUSION 2.9&quot; BWR (E2290JS0F1, 384&times;168)</option>
-            </select>
-          </div>
-          <div class="row">
-            <label>Display Orientation</label>
-            <select id="flip_display">
-              <option value="false">Normal (0&deg;)</option>
-              <option value="true">Flipped (180&deg;)</option>
-            </select>
-          </div>
-        </div>
-      </div>
 
-      <div class="card">
-        <h2>Wi-Fi Setup</h2>
-        <div class="row">
-          <label>Wi-Fi SSID</label>
-          <div style="display:flex;gap:8px;">
-            <input type="text" id="wifi_ssid" maxlength="63" style="flex:1;">
-            <button type="button" class="sec" onclick="scanWifi()">Scan Wi-Fi</button>
-          </div>
-          <div id="scanList"></div>
-        </div>
-        <div class="row">
-          <label>Wi-Fi Password (leave unchanged to keep current)</label>
-          <div class="pw-wrap">
-            <input type="password" id="wifi_password" maxlength="63" autocomplete="new-password">
-            <button type="button" class="eye-btn" onclick="togglePw('wifi_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Home Assistant / MQTT Broker</h2>
-        <div class="grid2">
-          <div class="row">
-            <label>MQTT Broker Host / IP</label>
-            <input type="text" id="mqtt_host" maxlength="63" placeholder="e.g. 192.168.1.100">
-          </div>
-          <div class="row">
-            <label>MQTT Port</label>
-            <input type="number" id="mqtt_port" min="1" max="65535" value="1883">
-          </div>
-        </div>
-        <div class="grid2">
-          <div class="row">
-            <label>MQTT Username (optional)</label>
-            <input type="text" id="mqtt_user" maxlength="47">
-          </div>
-          <div class="row">
-            <label>MQTT Password (optional)</label>
-            <div class="pw-wrap">
-              <input type="password" id="mqtt_password" maxlength="63" autocomplete="new-password">
-              <button type="button" class="eye-btn" onclick="togglePw('mqtt_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
+          <div class="card">
+            <h2>Humidity <span class="h2-tag" id="humWinTag">1h</span></h2>
+            <div class="metric-top">
+              <div class="metric-val" id="liveHum">--<span class="metric-unit">%</span></div>
+              <span class="pill" id="liveMood" style="display:none;"></span>
+            </div>
+            <div class="spark-box" id="humSpark"><span class="spark-empty">Loading history...</span></div>
+            <div class="metric-foot">
+              <span id="humRange">Min -- &middot; Max --</span>
+              <span id="humPts">-- pts</span>
             </div>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Sensor &amp; Calibration</h2>
-        <div class="row">
-          <label>Climate Sensor Source</label>
-          <select id="sensor_type">
-            <option value="auto">Auto-Detect (SHT40/41/45 &rarr; AM2303/DHT22 &rarr; Built-in EPD)</option>
-            <option value="sht4x">SHT40 / SHT41 / SHT45 (I2C: GPIO 21/22)</option>
-            <option value="dht22">AM2303 / DHT22 (GPIO 32)</option>
-            <option value="epd">Built-in EPD Temperature Sensor (no humidity)</option>
-          </select>
-        </div>
-        <div class="grid2">
-          <div class="row">
-            <label>Temperature Offset (&deg;C)</label>
-            <input type="number" step="0.1" id="temp_offset_c" value="0.0">
-          </div>
-          <div class="row">
-            <label>Humidity Offset (% RH)</label>
-            <input type="number" step="0.5" id="humid_offset_pct" value="0.0">
+        <div class="card">
+          <h2>Connectivity &amp; Hardware</h2>
+          <div class="kv-grid">
+            <div class="kv-item"><span class="kv-k">Wi-Fi</span><span class="kv-v" id="kvWifi">Loading...</span></div>
+            <div class="kv-item"><span class="kv-k">Home Assistant MQTT</span><span class="kv-v" id="kvMqtt">--</span></div>
+            <div class="kv-item"><span class="kv-k">Display Panel</span><span class="kv-v" id="kvDisplay">--</span></div>
+            <div class="kv-item"><span class="kv-k">Active Sensor</span><span class="kv-v" id="kvSensor">--</span></div>
+            <div class="kv-item"><span class="kv-k">System</span><span class="kv-v" id="kvSys">--</span></div>
+            <div class="kv-item"><span class="kv-k">Last Button Event</span><span class="kv-v" id="kvBtn">None</span></div>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Buttons (Home Assistant MQTT)</h2>
-        <div class="row">
-          <label>Button Input Mode</label>
-          <select id="button_mode" onchange="rebuildButtonPinOptions()">
-            <option value="gpio">Mechanical Pushbuttons (Active-Low to GND, INPUT_PULLUP)</option>
-            <option value="touch">Capacitive Touch Pins (ESP32 Native touchRead, 0 Resistors)</option>
-          </select>
+        <div class="btns">
+          <button type="button" class="sec" onclick="refreshLive()">Refresh Now</button>
+          <button type="button" onclick="triggerRefresh('liveMsg')">Full E-Paper Refresh</button>
+          <button type="button" class="red" onclick="rebootDevice('liveMsg')">Reboot ESP32</button>
         </div>
-        <div class="grid2">
-          <div class="row">
-            <label id="btn1_gpio_lbl">Button 1 GPIO</label>
-            <select id="btn1_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+        <div id="liveMsg" class="status-msg"></div>
+      </div>
+
+      <!-- ==================== TAB 2: SETTINGS ==================== -->
+      <div class="tab-panel" id="tab-settings">
+        <div class="card">
+          <h2>Device &amp; Display</h2>
+          <div class="grid2">
+            <div class="row">
+              <label>Device Name (Home Assistant)</label>
+              <input type="text" id="device_name" maxlength="47">
+            </div>
+            <div class="row">
+              <label>Network Hostname</label>
+              <input type="text" id="hostname" maxlength="31">
+            </div>
           </div>
           <div class="row">
-            <label>Button 1 Name</label>
-            <input type="text" id="btn1_name" maxlength="23" placeholder="Button 1">
+            <label>Display Language / Locale</label>
+            <select id="locale">
+              <option value="de">Deutsch (Dienstag, 10 Nov 2026 | TEMPERATUR / LUFTFEUCHTE)</option>
+              <option value="en">English (Tuesday, 10 Nov 2026 | TEMPERATURE / HUMIDITY)</option>
+            </select>
           </div>
-          <div class="row">
-            <label>Button 2 GPIO</label>
-            <select id="btn2_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
-          </div>
-          <div class="row">
-            <label>Button 2 Name</label>
-            <input type="text" id="btn2_name" maxlength="23" placeholder="Button 2">
-          </div>
-          <div class="row">
-            <label>Button 3 GPIO</label>
-            <select id="btn3_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
-          </div>
-          <div class="row">
-            <label>Button 3 Name</label>
-            <input type="text" id="btn3_name" maxlength="23" placeholder="Button 3">
-          </div>
-          <div class="row">
-            <label>Button 4 GPIO</label>
-            <select id="btn4_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
-          </div>
-          <div class="row">
-            <label>Button 4 Name</label>
-            <input type="text" id="btn4_name" maxlength="23" placeholder="Button 4">
+          <div class="grid2">
+            <div class="row">
+              <label>Display Type</label>
+              <select id="display_type">
+                <option value="auto" id="display_type_auto_opt">Auto-Detect</option>
+                <option value="e2266js0c1">VUSION 2.6&quot; BWR (E2266JS0C1, 296&times;152)</option>
+                <option value="e2290js0f1">VUSION 2.9&quot; BWR (E2290JS0F1, 384&times;168)</option>
+              </select>
+            </div>
+            <div class="row">
+              <label>Display Orientation</label>
+              <select id="flip_display">
+                <option value="false">Normal (0&deg;)</option>
+                <option value="true">Flipped (180&deg;)</option>
+              </select>
+            </div>
           </div>
         </div>
+
+        <div class="card">
+          <h2>Sensor, Calibration &amp; Sparklines</h2>
+          <div class="row">
+            <label>Climate Sensor Source</label>
+            <select id="sensor_type">
+              <option value="auto">Auto-Detect (SHT40/41/45 &rarr; AM2303/DHT22 &rarr; Built-in EPD)</option>
+              <option value="sht4x">SHT40 / SHT41 / SHT45 (I2C: GPIO 21/22)</option>
+              <option value="dht22">AM2303 / DHT22 (GPIO 32)</option>
+              <option value="epd">Built-in EPD Temperature Sensor (no humidity)</option>
+            </select>
+          </div>
+          <div class="grid2">
+            <div class="row">
+              <label>Temperature Offset (&deg;C)</label>
+              <input type="number" step="0.1" id="temp_offset_c" value="0.0">
+            </div>
+            <div class="row">
+              <label>Temperature Sparkline History</label>
+              <select id="temp_history_min">
+                <option value="0">Off</option>
+                <option value="60">1 hour (1 min / sample)</option>
+                <option value="180">3 hours (3 min / sample)</option>
+                <option value="360">6 hours (6 min / sample)</option>
+                <option value="720">12 hours (12 min / sample)</option>
+                <option value="1440">24 hours (24 min / sample)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid2">
+            <div class="row">
+              <label>Humidity Offset (% RH)</label>
+              <input type="number" step="0.5" id="humid_offset_pct" value="0.0">
+            </div>
+            <div class="row">
+              <label>Humidity Sparkline History</label>
+              <select id="humid_history_min">
+                <option value="0">Off</option>
+                <option value="60">1 hour (1 min / sample)</option>
+                <option value="180">3 hours (3 min / sample)</option>
+                <option value="360">6 hours (6 min / sample)</option>
+                <option value="720">12 hours (12 min / sample)</option>
+                <option value="1440">24 hours (24 min / sample)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Wi-Fi Setup</h2>
+          <div class="row">
+            <label>Wi-Fi SSID</label>
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="wifi_ssid" maxlength="63" style="flex:1;">
+              <button type="button" class="sec" onclick="scanWifi()">Scan Wi-Fi</button>
+            </div>
+            <div id="scanList"></div>
+          </div>
+          <div class="row">
+            <label>Wi-Fi Password (leave unchanged to keep current)</label>
+            <div class="pw-wrap">
+              <input type="password" id="wifi_password" maxlength="63" autocomplete="new-password">
+              <button type="button" class="eye-btn" onclick="togglePw('wifi_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Home Assistant / MQTT Broker</h2>
+          <div class="grid2">
+            <div class="row">
+              <label>MQTT Broker Host / IP</label>
+              <input type="text" id="mqtt_host" maxlength="63" placeholder="e.g. 192.168.1.100">
+            </div>
+            <div class="row">
+              <label>MQTT Port</label>
+              <input type="number" id="mqtt_port" min="1" max="65535" value="1883">
+            </div>
+          </div>
+          <div class="grid2">
+            <div class="row">
+              <label>MQTT Username (optional)</label>
+              <input type="text" id="mqtt_user" maxlength="47">
+            </div>
+            <div class="row">
+              <label>MQTT Password (optional)</label>
+              <div class="pw-wrap">
+                <input type="password" id="mqtt_password" maxlength="63" autocomplete="new-password">
+                <button type="button" class="eye-btn" onclick="togglePw('mqtt_password', this)" title="Show/Hide Password" aria-label="Show/Hide Password"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Buttons (Home Assistant MQTT)</h2>
+          <div class="row">
+            <label>Button Input Mode</label>
+            <select id="button_mode" onchange="rebuildButtonPinOptions()">
+              <option value="gpio">Mechanical Pushbuttons (Active-Low to GND, INPUT_PULLUP)</option>
+              <option value="touch">Capacitive Touch Pins (ESP32 Native touchRead, 0 Resistors)</option>
+            </select>
+          </div>
+          <div class="grid2">
+            <div class="row">
+              <label>Button 1 GPIO</label>
+              <select id="btn1_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+            </div>
+            <div class="row">
+              <label>Button 1 Name</label>
+              <input type="text" id="btn1_name" maxlength="23" placeholder="Button 1">
+            </div>
+            <div class="row">
+              <label>Button 2 GPIO</label>
+              <select id="btn2_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+            </div>
+            <div class="row">
+              <label>Button 2 Name</label>
+              <input type="text" id="btn2_name" maxlength="23" placeholder="Button 2">
+            </div>
+            <div class="row">
+              <label>Button 3 GPIO</label>
+              <select id="btn3_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+            </div>
+            <div class="row">
+              <label>Button 3 Name</label>
+              <input type="text" id="btn3_name" maxlength="23" placeholder="Button 3">
+            </div>
+            <div class="row">
+              <label>Button 4 GPIO</label>
+              <select id="btn4_gpio" class="btn-gpio" onchange="syncButtonPinOptions()"></select>
+            </div>
+            <div class="row">
+              <label>Button 4 Name</label>
+              <input type="text" id="btn4_name" maxlength="23" placeholder="Button 4">
+            </div>
+          </div>
+        </div>
+
+        <div class="btns">
+          <button type="button" onclick="saveConfig()">Save Configuration</button>
+        </div>
+        <div id="msg" class="status-msg"></div>
       </div>
 
-      <div class="btns">
-        <button type="button" onclick="saveConfig()">Save Configuration</button>
-        <button type="button" class="sec" onclick="triggerRefresh()">Full E-Paper Refresh</button>
-        <button type="button" class="red" onclick="rebootDevice()">Reboot ESP32</button>
-      </div>
-      <div id="msg"></div>
-
-      <div class="card" style="margin-top:12px;margin-bottom:0;">
-        <h2>Firmware Update (OTA)</h2>
-        <div class="row" style="margin-bottom:10px;">
-          <label>GitHub Releases (<span id="otaCurVer">v--</span>)</label>
-          <div class="ota-row">
-            <span id="otaGhStatus" style="font-size:0.86rem;flex:1 1 200px;">Checking...</span>
+      <!-- ==================== TAB 3: UPDATES ==================== -->
+      <div class="tab-panel" id="tab-updates">
+        <div class="card">
+          <h2>GitHub Releases (OTA)</h2>
+          <div class="kv-grid" style="margin-bottom:10px;">
+            <div class="kv-item"><span class="kv-k">Installed Firmware</span><span class="kv-v" id="otaCurVer">v--</span></div>
+            <div class="kv-item"><span class="kv-k">Release Status</span><span class="kv-v" id="otaGhStatus">Checking...</span></div>
+          </div>
+          <div class="btns" style="margin-top:0;">
             <button type="button" class="sec" onclick="checkGithubOta()">Check Updates</button>
             <button type="button" id="otaInstallBtn" class="red" style="display:none;" onclick="installGithubOta()">Install Update</button>
           </div>
         </div>
-        <div class="row">
-          <label>Manual upload of compiled <code>firmware.bin</code> (preserves NVS settings)</label>
-          <div class="ota-row">
-            <input type="file" id="ota_file" accept=".bin,application/octet-stream">
-            <button type="button" id="otaBtn" class="sec" onclick="uploadOta()">Upload Firmware</button>
+
+        <div class="card">
+          <h2>Manual Firmware Upload</h2>
+          <div class="row">
+            <label>Upload compiled <code>firmware.bin</code> (preserves all NVS settings)</label>
+            <div class="ota-row">
+              <input type="file" id="ota_file" accept=".bin,application/octet-stream">
+              <button type="button" id="otaBtn" class="sec" onclick="uploadOta()">Upload Firmware</button>
+            </div>
+            <div class="ota-bar" id="otaBar"><div class="ota-fill" id="otaFill"></div></div>
+            <div id="otaMsg"></div>
           </div>
-          <div class="ota-bar" id="otaBar"><div class="ota-fill" id="otaFill"></div></div>
-          <div id="otaMsg"></div>
         </div>
       </div>
     </div>
@@ -497,9 +708,25 @@ const TOUCH_PIN_OPTS = [
   [32, 'GPIO 32 (T9)'], [33, 'GPIO 33 (T8)']
 ];
 const BTN_GPIO_IDS = ['btn1_gpio','btn2_gpio','btn3_gpio','btn4_gpio'];
+const NUM_FIELDS   = new Set(['mqtt_port','temp_offset_c','humid_offset_pct','temp_history_min','humid_history_min', ...BTN_GPIO_IDS]);
 const fields = ['device_name','hostname','locale','display_type','flip_display','sensor_type','wifi_ssid','wifi_password',
                 'mqtt_host','mqtt_port','mqtt_user','mqtt_password','temp_offset_c','humid_offset_pct',
+                'temp_history_min','humid_history_min',
                 'button_mode','btn1_gpio','btn1_name','btn2_gpio','btn2_name','btn3_gpio','btn3_name','btn4_gpio','btn4_name'];
+
+let activeTab = 'live';
+let initialTabPicked = false;
+
+function switchTab(name, updateHash = true) {
+  if (!['live', 'settings', 'updates'].includes(name)) name = 'live';
+  activeTab = name;
+  ['live', 'settings', 'updates'].forEach(t => {
+    document.getElementById(`tab-${t}`).classList.toggle('active', t === name);
+    document.getElementById(`tabBtn-${t}`).classList.toggle('active', t === name);
+  });
+  if (updateHash) history.replaceState(null, '', `#${name}`);
+  if (name === 'live') loadHistory();
+}
 
 function rebuildButtonPinOptions(preserveValues) {
   const mode = document.getElementById('button_mode').value;
@@ -534,7 +761,6 @@ function syncButtonPinOptions() {
 
 const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG  = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-
 document.querySelectorAll('.eye-btn').forEach(b => { b.innerHTML = EYE_OPEN_SVG; });
 
 function tickClock() {
@@ -545,6 +771,116 @@ function tickClock() {
 }
 tickClock();
 setInterval(tickClock, 10000);
+
+function fmtWindow(min) {
+  if (!min || min <= 0) return 'Off';
+  return (min >= 60 && min % 60 === 0) ? `${min / 60}h` : `${min}m`;
+}
+
+function fmtUptime(sec) {
+  if (!sec || sec < 0) return '--';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+function renderSvgSparkline(containerId, rangeId, ptsId, tagId, series, capacity, unit, decimals, sensorAvailable) {
+  const box = document.getElementById(containerId);
+  const rng = document.getElementById(rangeId);
+  const pts = document.getElementById(ptsId);
+  const tag = document.getElementById(tagId);
+  const win = series ? Number(series.window_min || 0) : 0;
+  if (tag) tag.textContent = fmtWindow(win);
+
+  if (!sensorAvailable) {
+    box.innerHTML = '<span class="spark-empty">Sensor unavailable</span>';
+    rng.textContent = 'Min -- \u00b7 Max --';
+    pts.textContent = '--';
+    return;
+  }
+  if (win === 0) {
+    box.innerHTML = '<span class="spark-empty">Sparkline disabled in Settings</span>';
+    rng.textContent = 'Disabled';
+    pts.textContent = '0 pts';
+    return;
+  }
+  const vals = (series && Array.isArray(series.values)) ? series.values : [];
+  const valid = vals.filter(v => v !== null && v !== undefined && !Number.isNaN(Number(v))).map(Number);
+  if (valid.length === 0) {
+    box.innerHTML = '<span class="spark-empty">Collecting samples...</span>';
+    rng.textContent = 'Min -- \u00b7 Max --';
+    pts.textContent = '0 pts';
+    return;
+  }
+
+  const minV = Math.min(...valid);
+  const maxV = Math.max(...valid);
+  const minSpan = Number((series && series.min_span) || 2.0);
+  let lo = minV, hi = maxV;
+  if (hi - lo < minSpan) {
+    const mid = 0.5 * (lo + hi);
+    lo = mid - 0.5 * minSpan;
+    hi = mid + 0.5 * minSpan;
+  }
+
+  const W = 260, H = 64, padL = 6, padR = 8, padT = 8, padB = 8;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const cap   = Math.max(2, Number(capacity || 60));
+  const stepX = plotW / (cap - 1);
+  const xRight = W - padR;
+
+  let segments = [];
+  let curSeg = [];
+  let firstPt = null;
+  let lastPt = null;
+  for (let i = 0; i < vals.length; i++) {
+    const raw = vals[i];
+    if (raw === null || raw === undefined || Number.isNaN(Number(raw))) {
+      if (curSeg.length > 0) { segments.push(curSeg); curSeg = []; }
+      continue;
+    }
+    const v   = Number(raw);
+    const age = (vals.length - 1) - i;
+    const x   = xRight - age * stepX;
+    const y   = padT + (1 - (v - lo) / (hi - lo)) * plotH;
+    const pt  = [x, y];
+    if (!firstPt) firstPt = pt;
+    curSeg.push(pt);
+    lastPt = pt;
+  }
+  if (curSeg.length > 0) segments.push(curSeg);
+
+  let paths = '';
+  // Subtle horizontal mid-line guide
+  const midY = (padT + plotH * 0.5).toFixed(1);
+  paths += `<line x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" stroke="#d5d4ce" stroke-width="1" stroke-dasharray="3,3"/>`;
+
+  // Subtle dotted lead-in at first sample's height for unfilled left span after boot
+  if (firstPt && firstPt[0] > padL + 4) {
+    const fy = firstPt[1].toFixed(1);
+    paths += `<line x1="${padL}" y1="${fy}" x2="${(firstPt[0] - 3).toFixed(1)}" y2="${fy}" stroke="#8c8b85" stroke-width="1.5" stroke-dasharray="2,4"/>`;
+  }
+
+  segments.forEach(seg => {
+    if (seg.length >= 2) {
+      const d = seg.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      const area = `${d} L${seg[seg.length - 1][0].toFixed(1)},${(H - padB).toFixed(1)} L${seg[0][0].toFixed(1)},${(H - padB).toFixed(1)} Z`;
+      paths += `<path d="${area}" fill="rgba(22,22,22,0.07)"/>`;
+      paths += `<path d="${d}" fill="none" stroke="#161616" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+  });
+  if (lastPt) {
+    paths += `<circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="3.2" fill="#c61e1e"/>`;
+  }
+
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${paths}</svg>`;
+  rng.textContent = `Min ${minV.toFixed(decimals)} ${unit} \u00b7 Max ${maxV.toFixed(decimals)} ${unit}`;
+  pts.textContent = `${valid.length}/${cap} pts`;
+}
 
 async function togglePw(id, btn) {
   const el = document.getElementById(id);
@@ -565,29 +901,69 @@ async function togglePw(id, btn) {
   }
 }
 
-async function loadConfig() {
+let lastStatus = {};
+
+async function loadConfig(populateForm = true) {
   try {
-    const r = await fetch('/api/config');
+    const r = await fetch('/api/config', {cache: 'no-store'});
     const d = await r.json();
-    if (d.config && d.config.button_mode !== undefined) {
-      document.getElementById('button_mode').value = String(d.config.button_mode);
+    if (populateForm && d.config) {
+      if (d.config.button_mode !== undefined) {
+        document.getElementById('button_mode').value = String(d.config.button_mode);
+      }
+      rebuildButtonPinOptions(BTN_GPIO_IDS.map(k => d.config[k] !== undefined ? d.config[k] : -1));
+      fields.forEach(k => {
+        const el = document.getElementById(k);
+        if (el && d.config[k] !== undefined) el.value = String(d.config[k]);
+      });
+      syncButtonPinOptions();
     }
-    rebuildButtonPinOptions(BTN_GPIO_IDS.map(k => d.config ? d.config[k] : -1));
-    fields.forEach(k => {
-      const el = document.getElementById(k);
-      if (el && d.config[k] !== undefined) el.value = String(d.config[k]);
-    });
-    syncButtonPinOptions();
     updateStatus(d);
+    if (!initialTabPicked) {
+      initialTabPicked = true;
+      const hash = (location.hash || '').replace('#', '');
+      if (['live', 'settings', 'updates'].includes(hash)) {
+        switchTab(hash, false);
+      } else if (d.status && d.status.ap_active && !d.status.wifi_connected) {
+        switchTab('settings', false);
+      } else {
+        switchTab('live', false);
+      }
+    }
   } catch (e) {}
+}
+
+async function loadHistory() {
+  try {
+    const r = await fetch('/api/history', {cache: 'no-store'});
+    const h = await r.json();
+    renderSvgSparkline('tempSpark', 'tempRange', 'tempPts', 'tempWinTag', h.temp, h.capacity, '\u00b0C', 1, !!lastStatus.temp_valid);
+    renderSvgSparkline('humSpark',  'humRange',  'humPts',  'humWinTag',  h.humid, h.capacity, '%', 0, !!lastStatus.humid_valid);
+  } catch (e) {}
+}
+
+async function refreshLive() {
+  await loadConfig(false);
+  await loadHistory();
 }
 
 function updateStatus(d) {
   const s = d.status || {};
+  const c = d.config || {};
+  lastStatus = s;
+
+  if (c.device_name) {
+    document.getElementById('hdrTitle').textContent = c.device_name;
+    document.title = c.device_name;
+  }
   if (s.fw_version) {
     document.getElementById('hdrVer').textContent = `v${s.fw_version}`;
-    document.getElementById('otaCurVer').textContent = `installed: v${s.fw_version}`;
+    document.getElementById('otaCurVer').textContent = `v${s.fw_version}`;
   }
+
+  const updDot = document.getElementById('updDot');
+  if (updDot) updDot.classList.toggle('on', !!s.update_available);
+
   const ghEl = document.getElementById('otaGhStatus');
   const instBtn = document.getElementById('otaInstallBtn');
   if (ghEl && instBtn) {
@@ -595,7 +971,7 @@ function updateStatus(d) {
       ghEl.innerHTML = `<span class="badge-err">Installing v${s.latest_version || ''}... (${s.ota_percentage || 0}%)</span>`;
       instBtn.style.display = 'none';
     } else if (s.update_available && s.latest_version) {
-      const link = s.release_url ? ` (<a href="${s.release_url}" target="_blank" rel="noopener">notes</a>)` : '';
+      const link = s.release_url ? ` (<a href="${s.release_url}" target="_blank" rel="noopener">release notes</a>)` : '';
       ghEl.innerHTML = `<span class="badge-err">Update available: v${s.latest_version}</span>${link}`;
       instBtn.textContent = `Install v${s.latest_version}`;
       instBtn.style.display = '';
@@ -610,18 +986,38 @@ function updateStatus(d) {
       instBtn.style.display = 'none';
     }
   }
-  const src = (s.sensor_source && s.sensor_source !== 'None')
-    ? ` <span style="font-size:0.75rem;color:var(--gray-dk);">(${s.sensor_source})</span>`
-    : '';
-  if (s.temp_valid && s.humid_valid) {
-    document.getElementById('liveSensor').innerHTML =
-      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; ${Number(s.humidity_pct).toFixed(0)} %${src}`;
-  } else if (s.temp_valid) {
-    document.getElementById('liveSensor').innerHTML =
-      `${Number(s.temperature_c).toFixed(1)} &deg;C &nbsp;|&nbsp; N/A${src}`;
+
+  // Live sensor readings
+  const srcLabel = (s.sensor_source && s.sensor_source !== 'None') ? s.sensor_source : 'No Sensor';
+  document.getElementById('liveSensorSrc').textContent = srcLabel;
+  if (s.temp_valid) {
+    document.getElementById('liveTemp').innerHTML =
+      `${Number(s.temperature_c).toFixed(1)}<span class="metric-unit">&deg;C</span>`;
   } else {
-    document.getElementById('liveSensor').innerHTML =
-      `<span class="badge-err">Sensor: N/A</span>`;
+    document.getElementById('liveTemp').innerHTML = `<span class="badge-err">N/A</span>`;
+  }
+
+  const moodEl = document.getElementById('liveMood');
+  if (s.humid_valid) {
+    const hv = Number(s.humidity_pct);
+    document.getElementById('liveHum').innerHTML = `${hv.toFixed(0)}<span class="metric-unit">%</span>`;
+    moodEl.style.display = '';
+    if (hv >= 40 && hv <= 60) {
+      moodEl.textContent = 'Comfort';
+      moodEl.className = 'pill';
+    } else if (hv < 30) {
+      moodEl.textContent = 'Too Dry';
+      moodEl.className = 'pill err';
+    } else if (hv > 65) {
+      moodEl.textContent = 'Too Humid';
+      moodEl.className = 'pill err';
+    } else {
+      moodEl.textContent = hv < 40 ? 'Slightly Dry' : 'Slightly Humid';
+      moodEl.className = 'pill';
+    }
+  } else {
+    document.getElementById('liveHum').innerHTML = `N/A`;
+    moodEl.style.display = 'none';
   }
 
   const autoOpt = document.getElementById('display_type_auto_opt');
@@ -631,15 +1027,19 @@ function updateStatus(d) {
       : 'Auto-Detect';
   }
 
-  const wf = s.wifi_connected
-    ? `<b>Wi-Fi:</b> ${s.ip} (${s.rssi} dBm)`
-    : `<span class="badge-err"><b>AP Mode:</b> ${s.ap_ssid} (192.168.4.1)</span>`;
-  const mq = s.mqtt_connected
-    ? `<b>Home Assistant MQTT:</b> OK`
-    : `<span class="badge-err"><b>MQTT:</b> Disconnected</span>`;
-  const dp = s.display_active ? `<br><b>Display:</b> ${s.display_active}` : '';
-  const bt = s.last_button ? `<br><b>Last Button:</b> ${s.last_button}` : '';
-  document.getElementById('liveConn').innerHTML = `${wf}<br>${mq}${dp}${bt}`;
+  document.getElementById('kvWifi').innerHTML = s.wifi_connected
+    ? `${s.ip} (${s.rssi} dBm)`
+    : `<span class="badge-err">AP: ${s.ap_ssid} (192.168.4.1)</span>`;
+  document.getElementById('kvMqtt').innerHTML = s.mqtt_connected
+    ? `Connected`
+    : `<span class="badge-err">Disconnected</span>`;
+  document.getElementById('kvDisplay').textContent = s.display_active || 'Unknown';
+  document.getElementById('kvSensor').textContent = srcLabel;
+  const heapKb = s.free_heap ? `${Math.round(s.free_heap / 1024)} KB free` : '';
+  const cpuStr = s.cpu_mhz ? `${s.cpu_mhz} MHz` : '';
+  const upStr  = (s.uptime_s !== undefined) ? `up ${fmtUptime(s.uptime_s)}` : '';
+  document.getElementById('kvSys').textContent = [cpuStr, upStr, heapKb].filter(Boolean).join(' \u00b7 ') || '--';
+  document.getElementById('kvBtn').textContent = s.last_button || 'None';
 }
 
 async function saveConfig() {
@@ -648,7 +1048,7 @@ async function saveConfig() {
     const el = document.getElementById(k);
     if (!el) return;
     if (k === 'flip_display') payload[k] = (el.value === 'true');
-    else payload[k] = (el.type === 'number' || BTN_GPIO_IDS.includes(k)) ? Number(el.value) : el.value;
+    else payload[k] = NUM_FIELDS.has(k) ? Number(el.value) : el.value;
   });
   document.getElementById('msg').textContent = 'Saving to NVS...';
   try {
@@ -659,7 +1059,7 @@ async function saveConfig() {
     });
     const d = await r.json();
     document.getElementById('msg').textContent = r.ok ? (d.message || 'Saved!') : (d.error || 'Error saving config');
-    if (r.ok) setTimeout(loadConfig, 800);
+    if (r.ok) setTimeout(() => { loadConfig(true); loadHistory(); }, 800);
   } catch (e) {
     document.getElementById('msg').textContent = 'Connection changed or saving completed.';
   }
@@ -685,15 +1085,17 @@ async function scanWifi() {
   }
 }
 
-async function triggerRefresh() {
+async function triggerRefresh(msgId) {
   await fetch('/api/refresh', {method: 'POST'});
-  document.getElementById('msg').textContent = 'Triggered full e-paper display refresh!';
+  const el = document.getElementById(msgId || 'liveMsg');
+  if (el) el.textContent = 'Triggered full e-paper display refresh!';
 }
 
-async function rebootDevice() {
+async function rebootDevice(msgId) {
   if (!confirm('Reboot ESP32 now?')) return;
   await fetch('/api/reboot', {method: 'POST'});
-  document.getElementById('msg').textContent = 'Rebooting...';
+  const el = document.getElementById(msgId || 'liveMsg');
+  if (el) el.textContent = 'Rebooting...';
 }
 
 function uploadOta() {
@@ -768,7 +1170,7 @@ async function checkGithubOta() {
   document.getElementById('otaGhStatus').textContent = 'Checking GitHub...';
   try {
     await fetch('/api/ota/check', {method: 'POST'});
-    setTimeout(loadConfig, 2500);
+    setTimeout(() => loadConfig(false), 2500);
   } catch (e) {
     document.getElementById('otaGhStatus').textContent = 'Check request failed.';
   }
@@ -789,7 +1191,16 @@ async function installGithubOta() {
   }
 }
 
-loadConfig();
+loadConfig(true).then(() => {
+  if (activeTab === 'live') loadHistory();
+});
+
+// Auto-refresh live metrics & SVG sparklines every 20 s while viewing the Live tab
+setInterval(() => {
+  if (activeTab === 'live' && !document.hidden) {
+    refreshLive();
+  }
+}, 20000);
 </script>
 </body>
 </html>)rawliteral";
@@ -815,6 +1226,8 @@ WebPortal::WebPortal()
       _otaRemoteInProgress(false),
       _otaRemotePct(0),
       _otaRemoteError(""),
+      _tempHistory(nullptr),
+      _humidHistory(nullptr),
       _onConfigUpdated(nullptr),
       _onRefreshRequested(nullptr),
       _onOtaCheckRequested(nullptr),
@@ -844,6 +1257,7 @@ void WebPortal::begin(ConfigUpdatedCallback onConfigUpdated,
     _server.on("/",            HTTP_GET,  [this]() { handleRoot(); });
     _server.on("/api/config",  HTTP_GET,  [this]() { handleGetConfig(); });
     _server.on("/api/config",  HTTP_POST, [this]() { handlePostConfig(); });
+    _server.on("/api/history", HTTP_GET,  [this]() { handleGetHistory(); });
     _server.on("/api/scan",    HTTP_GET,  [this]() { handleScanWifi(); });
     _server.on("/api/refresh", HTTP_POST, [this]() { handlePostRefresh(); });
     _server.on("/api/reboot",  HTTP_POST, [this]() { handlePostReboot(); });
@@ -949,6 +1363,12 @@ void WebPortal::updateOtaStatus(const char* latestVersion,
     _otaRemoteError      = lastError ? lastError : "";
 }
 
+void WebPortal::setHistorySources(const SparklineHistory* tempHistory,
+                                  const SparklineHistory* humidHistory) {
+    _tempHistory  = tempHistory;
+    _humidHistory = humidHistory;
+}
+
 void WebPortal::handleRoot() {
     _server.send_P(200, "text/html", kPortalHtml);
 }
@@ -975,10 +1395,12 @@ void WebPortal::handleGetConfig() {
         st["ota_error"] = _otaRemoteError;
     }
     bool wfConn            = (WiFi.status() == WL_CONNECTED);
-    st["wifi_connected"] = wfConn;
-    st["ip"]             = wfConn ? WiFi.localIP().toString() : "";
-    st["rssi"]           = wfConn ? WiFi.RSSI() : 0;
-    st["cpu_mhz"]        = getCpuFrequencyMhz();
+    st["wifi_connected"]   = wfConn;
+    st["ip"]               = wfConn ? WiFi.localIP().toString() : "";
+    st["rssi"]             = wfConn ? WiFi.RSSI() : 0;
+    st["cpu_mhz"]          = getCpuFrequencyMhz();
+    st["uptime_s"]         = (uint32_t)(millis() / 1000UL);
+    st["free_heap"]        = ESP.getFreeHeap();
     st["display_detected"] = _displayDetected;
     st["display_active"]   = _displayActive;
     if (_displayProbeSig.length() > 0) {
@@ -996,6 +1418,34 @@ void WebPortal::handleGetConfig() {
     if (_lastButtonEvent.length() > 0) {
         st["last_button"] = _lastButtonEvent;
     }
+
+    String out;
+    serializeJson(doc, out);
+    _server.send(200, "application/json", out);
+}
+
+static void serializeSparklineHistory(JsonObject dst, const SparklineHistory* hist, float minSpan) {
+    dst["window_min"] = hist ? hist->windowMinutes : 0;
+    dst["min_span"]   = minSpan;
+    JsonArray vals = dst["values"].to<JsonArray>();
+    if (!hist || hist->windowMinutes == 0) return;
+    for (uint8_t i = 0; i < hist->count; i++) {
+        int16_t raw = hist->at(i);
+        if (raw == kSparklineInvalid) {
+            vals.add(nullptr);
+        } else {
+            char buf[12];
+            snprintf(buf, sizeof(buf), "%.1f", (float)raw / 10.0f);
+            vals.add(serialized(String(buf)));
+        }
+    }
+}
+
+void WebPortal::handleGetHistory() {
+    JsonDocument doc;
+    doc["capacity"] = kSparklineCapacity;
+    serializeSparklineHistory(doc["temp"].to<JsonObject>(),  _tempHistory,  2.0f);
+    serializeSparklineHistory(doc["humid"].to<JsonObject>(), _humidHistory, 10.0f);
 
     String out;
     serializeJson(doc, out);

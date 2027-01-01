@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include "app_config.h"
+#include "dashboard.h"
 
 class WebPortal {
 public:
@@ -45,6 +46,9 @@ public:
                          uint8_t percentage,
                          const char* lastError);
 
+    void setHistorySources(const SparklineHistory* tempHistory,
+                           const SparklineHistory* humidHistory);
+
 private:
     WebServer _server;
     DNSServer _dnsServer;
@@ -73,6 +77,9 @@ private:
     uint8_t _otaRemotePct;
     String _otaRemoteError;
 
+    const SparklineHistory* _tempHistory;
+    const SparklineHistory* _humidHistory;
+
     ConfigUpdatedCallback _onConfigUpdated;
     ActionCallback _onRefreshRequested;
     ActionCallback _onOtaCheckRequested;
@@ -80,6 +87,7 @@ private:
 
     void handleRoot();
     void handleGetConfig();
+    void handleGetHistory();
     void handlePostConfig();
     void handleScanWifi();
     void handlePostRefresh();

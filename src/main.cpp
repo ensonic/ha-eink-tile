@@ -141,6 +141,7 @@ static void onButtonEvent(uint8_t buttonIndex, ButtonEventType eventType) {
 static void onConfigUpdated(bool wifiChanged, bool mqttChanged) {
     Serial.println("[CFG] Applying updated runtime configuration...");
     sensors.applyCalibration(gAppConfig.tempOffsetC, gAppConfig.humidOffsetPct);
+    dashboard.setHistoryWindows(gAppConfig.tempHistoryMin, gAppConfig.humidHistoryMin);
     epd.setFlipped180(gAppConfig.flipDisplay);
     syncDisplayInfo();
     epd.setDisplayId(gActiveDisplayId);
@@ -230,12 +231,14 @@ void setup() {
 
     epd.begin(gActiveDisplayId);
     epd.setFlipped180(gAppConfig.flipDisplay);
+    dashboard.setHistoryWindows(gAppConfig.tempHistoryMin, gAppConfig.humidHistoryMin);
     sensors.begin(epd);
     buttons.begin(onButtonEvent);
     buttons.configure(gAppConfig.buttonGpio, isTouchButtonMode() ? BTN_MODE_TOUCH : BTN_MODE_GPIO);
 
     bool startFallbackAp = setupWifiNonBlocking();
     otaUpdater.begin(onOtaStateChanged);
+    webPortal.setHistorySources(&dashboard.tempHistory(), &dashboard.humidHistory());
     webPortal.begin(onConfigUpdated, onHaRefreshRequested, startFallbackAp,
                     onOtaCheckRequested, onOtaInstallRequested);
     haMqtt.begin(onHaRefreshRequested, onHaStatusTextReceived, onOtaInstallRequested);

@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
     setMockClock(2026, 12, 30, 3, 20, 45);
     renderScenario((outDir + "/preview_29.ppm").c_str(),
                    384, 168, "en", temp29, hum29, true, 60,
-                   "192.168.86.80", true, "1.6.1");
+                   "192.168.86.80", true, "1.7.1");
 
     return 0;
 }
