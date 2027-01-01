@@ -4,7 +4,8 @@
 #include <limits.h>
 #include "epd_e2266js0c1.h"
 
-// Fixed-capacity 60-minute ring buffer (1 sample/min, fixed-point value * 10)
+// Fixed-capacity 60-sample ring buffer (fixed-point value * 10) with configurable
+// total time window (bucket-averaged when windowMinutes > 60 so longer windows stay smooth).
 // Reusable across Temperature, Humidity, PM2.5, VOC, etc.
 static constexpr uint8_t kSparklineCapacity = 60;
 static constexpr int16_t kSparklineInvalid  = INT16_MIN;
@@ -13,9 +14,13 @@ struct SparklineHistory {
     int16_t  samples[kSparklineCapacity];
     uint8_t  head;
     uint8_t  count;
-    uint32_t lastPushMs;
+    uint16_t windowMinutes; // 0 = Off, 60 = 1h, 180 = 3h, 360 = 6h, 720 = 12h, 1440 = 24h
+    uint32_t bucketStartMs;
+    float    bucketSum;
+    uint16_t bucketSamples;
 
-    void reset();
+    void reset(uint16_t windowMin = 60);
+    void setWindowMinutes(uint16_t windowMin);
     void record(float value, bool valid, uint32_t nowMs);
     int16_t at(uint8_t index) const;
 };
@@ -45,8 +50,14 @@ class Dashboard {
 public:
     explicit Dashboard(EpdE2266JS0C1& epd);
 
-    // Record a periodic sensor reading into the 60-minute sparkline ring buffers
+    // Configure per-sensor sparkline history windows in minutes (0 = disabled, 60..1440)
+    void setHistoryWindows(uint16_t tempWindowMin, uint16_t humidWindowMin);
+
+    // Record a periodic sensor reading into the sparkline ring buffers
     void recordSample(float temperatureC, bool tempValid, float humidityPct, bool humidValid);
+
+    const SparklineHistory& tempHistory() const { return _tempHistory; }
+    const SparklineHistory& humidHistory() const { return _humidHistory; }
 
     // Queue a refresh on the next loop() once the display is idle
     void requestRefresh(bool fullRefresh = false);

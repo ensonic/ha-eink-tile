@@ -581,7 +581,7 @@ static void drawSparkline(EpdE2266JS0C1& epd,
                           const SparklineHistory& hist,
                           int x0, int y0, int boxW, int boxH,
                           int16_t minSpanTenths) {
-    if (hist.count == 0 || boxW < 8 || boxH < 6) return;
+    if (hist.windowMinutes == 0 || hist.count == 0 || boxW < 8 || boxH < 6) return;
 
     int16_t minV       = INT16_MAX;
     int16_t maxV       = INT16_MIN;
@@ -595,14 +595,6 @@ static void drawSparkline(EpdE2266JS0C1& epd,
     }
     if (validCount == 0) return;
 
-    // Subtle dotted light-gray baseline framing the full 60-minute window
-    const int baseY = y0 + boxH - 1;
-    for (int px = x0; px < x0 + boxW; px += 3) {
-        if (!epd.blackCanvas().getPixel(px, baseY)) {
-            epd.setPixelTone(px, baseY, TONE_GRAY_LIGHT);
-        }
-    }
-
     // Center narrow variation inside minSpanTenths so sensor jitter stays flat
     float lo = (float)minV;
     float hi = (float)maxV;
@@ -614,13 +606,15 @@ static void drawSparkline(EpdE2266JS0C1& epd,
     const float invSpan = 1.0f / (hi - lo);
 
     const float plotTop = (float)(y0 + 1);
-    const float plotBot = (float)(y0 + boxH - 3);
+    const float plotBot = (float)(y0 + boxH - 2);
     const float plotH   = plotBot - plotTop;
     const float xRight  = (float)(x0 + boxW - 2);
     const float stepX   = (float)(boxW - 3) / (float)(kSparklineCapacity - 1);
 
     bool  hasPrev = false;
     float prevX = 0.0f, prevY = 0.0f;
+    bool  hasFirst = false;
+    float firstX = 0.0f, firstY = 0.0f;
     bool  hasLast = false;
     float lastX = 0.0f, lastY = 0.0f;
 
@@ -637,6 +631,11 @@ static void drawSparkline(EpdE2266JS0C1& epd,
         else if (norm > 1.0f) norm = 1.0f;
         float sy   = plotBot - norm * plotH;
 
+        if (!hasFirst) {
+            firstX   = sx;
+            firstY   = sy;
+            hasFirst = true;
+        }
         if (hasPrev) {
             drawAaSegment(epd, prevX, prevY, sx, sy, 0.52f);
         }
@@ -646,6 +645,21 @@ static void drawSparkline(EpdE2266JS0C1& epd,
         lastX   = sx;
         lastY   = sy;
         hasLast = true;
+    }
+
+    // Subtle dark-gray dotted lead-in for the unfilled left span after boot/reflash,
+    // drawn horizontally at the first sample's Y height so it hints at the full graph width
+    // and disappears naturally once the 60-slot buffer fills.
+    if (hasFirst && firstX > (float)(x0 + 3)) {
+        int leadY = (int)lroundf(firstY);
+        for (int px = (int)floorf(firstX) - 3; px >= x0 + 1; px -= 4) {
+            if (!epd.blackCanvas().getPixel(px, leadY)) {
+                epd.setPixelTone(px, leadY, TONE_GRAY_DARK);
+            }
+            if (px - 1 >= x0 + 1 && !epd.blackCanvas().getPixel(px - 1, leadY)) {
+                epd.setPixelTone(px - 1, leadY, TONE_GRAY_DARK);
+            }
+        }
     }
 
     // Crisp anti-aliased endpoint dot at the rightmost ("now") reading
@@ -662,29 +676,54 @@ static void drawSparkline(EpdE2266JS0C1& epd,
     }
 }
 
-void SparklineHistory::reset() {
-    head       = 0;
-    count      = 0;
-    lastPushMs = 0;
+void SparklineHistory::reset(uint16_t windowMin) {
+    head          = 0;
+    count         = 0;
+    windowMinutes = windowMin;
+    bucketStartMs = 0;
+    bucketSum     = 0.0f;
+    bucketSamples = 0;
     for (uint8_t i = 0; i < kSparklineCapacity; i++) {
         samples[i] = kSparklineInvalid;
     }
 }
 
+void SparklineHistory::setWindowMinutes(uint16_t windowMin) {
+    if (windowMin == windowMinutes) return;
+    reset(windowMin);
+}
+
 void SparklineHistory::record(float value, bool valid, uint32_t nowMs) {
-    int16_t enc = (valid && !isnan(value)) ? (int16_t)lroundf(value * 10.0f) : kSparklineInvalid;
-    // Coalesce rapid extra reads (< 50s since last minute slot) by updating the newest slot in-place
-    if (count > 0 && lastPushMs != 0 && (nowMs - lastPushMs) < 50000UL) {
+    if (windowMinutes == 0) return;
+
+    const bool ok = (valid && !isnan(value));
+    const int16_t enc = ok ? (int16_t)lroundf(value * 10.0f) : kSparklineInvalid;
+
+    // 60 slots spanning windowMinutes => each slot represents windowMinutes seconds
+    // Subtract 10s tolerance so 60s periodic ticks advance cleanly without skipping slots.
+    const uint32_t bucketMs  = (uint32_t)windowMinutes * 1000UL;
+    const uint32_t advanceMs = (bucketMs > 10000UL) ? (bucketMs - 10000UL) : bucketMs;
+
+    if (count > 0 && bucketStartMs != 0 && (nowMs - bucketStartMs) < advanceMs) {
         uint8_t latestIdx = (head + kSparklineCapacity - 1) % kSparklineCapacity;
-        samples[latestIdx] = enc;
+        if (ok) {
+            bucketSum += value;
+            bucketSamples++;
+            samples[latestIdx] = (int16_t)lroundf((bucketSum / (float)bucketSamples) * 10.0f);
+        } else if (bucketSamples == 0) {
+            samples[latestIdx] = kSparklineInvalid;
+        }
         return;
     }
+
     samples[head] = enc;
     head = (head + 1) % kSparklineCapacity;
     if (count < kSparklineCapacity) {
         count++;
     }
-    lastPushMs = (nowMs == 0) ? 1 : nowMs;
+    bucketStartMs = (nowMs == 0) ? 1 : nowMs;
+    bucketSum     = ok ? value : 0.0f;
+    bucketSamples = ok ? 1 : 0;
 }
 
 int16_t SparklineHistory::at(uint8_t index) const {
@@ -714,6 +753,11 @@ Dashboard::Dashboard(EpdE2266JS0C1& epd)
     _lastIpAddress[0] = '\0';
     _tempHistory.reset();
     _humidHistory.reset();
+}
+
+void Dashboard::setHistoryWindows(uint16_t tempWindowMin, uint16_t humidWindowMin) {
+    _tempHistory.setWindowMinutes(tempWindowMin);
+    _humidHistory.setWindowMinutes(humidWindowMin);
 }
 
 void Dashboard::recordSample(float temperatureC, bool tempValid, float humidityPct, bool humidValid) {

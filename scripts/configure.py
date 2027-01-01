@@ -47,6 +47,7 @@ TYPE_SZ = 0x21
 ALLOWED_BUTTON_GPIOS = (-1, 4, 16, 17, 18, 19, 23, 33)
 ALLOWED_TOUCH_GPIOS = (-1, 4, 12, 32, 33)
 ALL_VALID_BUTTON_GPIOS = tuple(sorted(set(ALLOWED_BUTTON_GPIOS) | set(ALLOWED_TOUCH_GPIOS)))
+ALLOWED_HISTORY_MINUTES = (0, 60, 180, 360, 720, 1440)
 
 DEFAULT_CONFIG = {
     "device_name": "HA E-Ink Tile",
@@ -63,6 +64,8 @@ DEFAULT_CONFIG = {
     "mqtt_password": "",
     "temp_offset_c": 0.0,
     "humid_offset_pct": 0.0,
+    "temp_history_min": 60,
+    "humid_history_min": 60,
     "button_mode": "gpio",
     "btn1_gpio": -1,
     "btn1_name": "Button 1",
@@ -162,6 +165,12 @@ def build_nvs_partition(cfg: dict) -> bytes:
     validate_button_gpios(cfg)
     add_i16("temp_c100", round(float(cfg.get("temp_offset_c", 0.0)) * 100.0))
     add_i16("hum_p100", round(float(cfg.get("humid_offset_pct", 0.0)) * 100.0))
+    t_hist = int(cfg.get("temp_history_min", 60))
+    h_hist = int(cfg.get("humid_history_min", 60))
+    if t_hist not in ALLOWED_HISTORY_MINUTES or h_hist not in ALLOWED_HISTORY_MINUTES:
+        raise ValueError(f"Invalid history window (allowed: {', '.join(map(str, ALLOWED_HISTORY_MINUTES))})")
+    add_u16("t_hist_m", t_hist)
+    add_u16("h_hist_m", h_hist)
     add_sz("btn_mode", str(cfg.get("button_mode", "gpio")))
     for i in range(1, 5):
         add_i16(f"btn{i}_pin", int(cfg.get(f"btn{i}_gpio", -1)))
@@ -273,6 +282,10 @@ def parse_nvs_partition(blob: bytes) -> dict:
         cfg["temp_offset_c"] = round(int(raw_kv["temp_c100"]) / 100.0, 2)
     if "hum_p100" in raw_kv:
         cfg["humid_offset_pct"] = round(int(raw_kv["hum_p100"]) / 100.0, 2)
+    if "t_hist_m" in raw_kv and int(raw_kv["t_hist_m"]) in ALLOWED_HISTORY_MINUTES:
+        cfg["temp_history_min"] = int(raw_kv["t_hist_m"])
+    if "h_hist_m" in raw_kv and int(raw_kv["h_hist_m"]) in ALLOWED_HISTORY_MINUTES:
+        cfg["humid_history_min"] = int(raw_kv["h_hist_m"])
     if "btn_mode" in raw_kv and raw_kv["btn_mode"] in ("gpio", "touch"):
         cfg["button_mode"] = raw_kv["btn_mode"]
     for i in range(1, 5):
@@ -457,6 +470,10 @@ def collect_cli_updates(args) -> dict:
         updates["temp_offset_c"] = args.temp_offset
     if args.humid_offset is not None:
         updates["humid_offset_pct"] = args.humid_offset
+    if args.temp_history_min is not None:
+        updates["temp_history_min"] = args.temp_history_min
+    if args.humid_history_min is not None:
+        updates["humid_history_min"] = args.humid_history_min
     if args.button_mode is not None:
         updates["button_mode"] = args.button_mode
     for i in range(1, 5):
@@ -537,6 +554,18 @@ def main():
     parser.add_argument("--mqtt-pass", help="MQTT password")
     parser.add_argument("--temp-offset", type=float, help="Temperature offset in °C (e.g. -0.5)")
     parser.add_argument("--humid-offset", type=float, help="Humidity offset in %% (e.g. 15.0)")
+    parser.add_argument(
+        "--temp-history-min",
+        type=int,
+        choices=list(ALLOWED_HISTORY_MINUTES),
+        help="Temperature sparkline history window in minutes (0=off, 60, 180, 360, 720, 1440)",
+    )
+    parser.add_argument(
+        "--humid-history-min",
+        type=int,
+        choices=list(ALLOWED_HISTORY_MINUTES),
+        help="Humidity sparkline history window in minutes (0=off, 60, 180, 360, 720, 1440)",
+    )
     parser.add_argument(
         "--button-mode",
         choices=["gpio", "touch"],

@@ -32,6 +32,14 @@ bool isAllowedButtonGpio(int pin, bool touchMode) {
     return false;
 }
 
+bool isAllowedHistoryMinutes(int minutes) {
+    size_t count = sizeof(kAllowedHistoryMinutes) / sizeof(kAllowedHistoryMinutes[0]);
+    for (size_t i = 0; i < count; i++) {
+        if ((int)kAllowedHistoryMinutes[i] == minutes) return true;
+    }
+    return false;
+}
+
 bool isTouchButtonMode() {
     return strcmp(gAppConfig.buttonMode, "touch") == 0;
 }
@@ -61,8 +69,10 @@ void setDefaultAppConfig() {
     gAppConfig.mqttPort = DEFAULT_MQTT_PORT;
     safeCopyStr(gAppConfig.mqttUser,     sizeof(gAppConfig.mqttUser),     "");
     safeCopyStr(gAppConfig.mqttPassword, sizeof(gAppConfig.mqttPassword), "");
-    gAppConfig.tempOffsetC    = 0.0f;
-    gAppConfig.humidOffsetPct = 0.0f;
+    gAppConfig.tempOffsetC     = 0.0f;
+    gAppConfig.humidOffsetPct  = 0.0f;
+    gAppConfig.tempHistoryMin  = 60;
+    gAppConfig.humidHistoryMin = 60;
     safeCopyStr(gAppConfig.buttonMode, sizeof(gAppConfig.buttonMode), "gpio");
     for (int i = 0; i < MAX_BUTTONS; i++) {
         gAppConfig.buttonGpio[i] = -1;
@@ -134,6 +144,14 @@ void loadAppConfig() {
         int16_t p100 = sPrefs.getShort("hum_p100", 0);
         gAppConfig.humidOffsetPct = (float)p100 / 100.0f;
     }
+    if (sPrefs.isKey("t_hist_m")) {
+        uint16_t m = sPrefs.getUShort("t_hist_m", 60);
+        if (isAllowedHistoryMinutes((int)m)) gAppConfig.tempHistoryMin = m;
+    }
+    if (sPrefs.isKey("h_hist_m")) {
+        uint16_t m = sPrefs.getUShort("h_hist_m", 60);
+        if (isAllowedHistoryMinutes((int)m)) gAppConfig.humidHistoryMin = m;
+    }
     if (sPrefs.isKey("btn_mode")) {
         String s = sPrefs.getString("btn_mode", "gpio");
         if (s == "touch" || s == "gpio") {
@@ -204,6 +222,8 @@ void saveAppConfig() {
     sPrefs.putString("mqtt_pass", gAppConfig.mqttPassword);
     sPrefs.putShort("temp_c100",  (int16_t)lroundf(gAppConfig.tempOffsetC * 100.0f));
     sPrefs.putShort("hum_p100",   (int16_t)lroundf(gAppConfig.humidOffsetPct * 100.0f));
+    sPrefs.putUShort("t_hist_m",  gAppConfig.tempHistoryMin);
+    sPrefs.putUShort("h_hist_m",  gAppConfig.humidHistoryMin);
     sPrefs.putString("btn_mode",  gAppConfig.buttonMode);
     for (int i = 0; i < MAX_BUTTONS; i++) {
         char pinKey[12], nameKey[12];
@@ -245,6 +265,8 @@ void serializeAppConfigJson(JsonObject obj, bool maskPasswords) {
     }
     obj["temp_offset_c"]    = serialized(String(gAppConfig.tempOffsetC, 2));
     obj["humid_offset_pct"] = serialized(String(gAppConfig.humidOffsetPct, 2));
+    obj["temp_history_min"] = gAppConfig.tempHistoryMin;
+    obj["humid_history_min"] = gAppConfig.humidHistoryMin;
     obj["button_mode"]      = gAppConfig.buttonMode;
     for (int i = 0; i < MAX_BUTTONS; i++) {
         char gpioKey[12], nameKey[12];
@@ -420,6 +442,32 @@ bool updateAppConfigFromJson(JsonObjectConst obj,
         float f = obj["humid_offset_pct"].as<float>();
         if (fabsf(f - gAppConfig.humidOffsetPct) > 0.001f) {
             gAppConfig.humidOffsetPct = f;
+            anyChanged = true;
+        }
+    }
+    if (!obj["temp_history_min"].isNull()) {
+        int m = obj["temp_history_min"].as<int>();
+        if (!isAllowedHistoryMinutes(m)) {
+            if (outError) {
+                *outError = String("Invalid temp_history_min (expected 0, 60, 180, 360, 720, or 1440)");
+            }
+            return false;
+        }
+        if ((uint16_t)m != gAppConfig.tempHistoryMin) {
+            gAppConfig.tempHistoryMin = (uint16_t)m;
+            anyChanged = true;
+        }
+    }
+    if (!obj["humid_history_min"].isNull()) {
+        int m = obj["humid_history_min"].as<int>();
+        if (!isAllowedHistoryMinutes(m)) {
+            if (outError) {
+                *outError = String("Invalid humid_history_min (expected 0, 60, 180, 360, 720, or 1440)");
+            }
+            return false;
+        }
+        if ((uint16_t)m != gAppConfig.humidHistoryMin) {
+            gAppConfig.humidHistoryMin = (uint16_t)m;
             anyChanged = true;
         }
     }
